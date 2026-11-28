@@ -1,10 +1,9 @@
-
 <!DOCTYPE html>
 <html lang="hi">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>EXAMORA – मास्टर एडमिन कंट्रोल पैनल</title>
+    <title>EXAMORA – एडमिन कंट्रोल एवं शेड्यूल पैनल</title>
 
     <!-- सुंदर हिंदी और आधुनिक अंग्रेजी फ़ॉन्ट्स -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -14,10 +13,11 @@
     <style>
         /* ================= प्रीमियम थीम वेरिएबल्स (No Pure Black) ================= */
         :root {
-            --bg-main: #f1f5fb;
+            --bg-main: #f2f5fb;
             --bg-card: #ffffff;
-            --sidebar-bg: #162036;       /* सॉफ्ट डीप स्लेट-नेवी */
-            --sidebar-hover: #22304f;
+            --bg-soft: #eef4ff;
+            --sidebar-bg: #162038;
+            --sidebar-hover: #223254;
             --royal-blue: #2563eb;
             --violet-accent: #7c3aed;
             --text-dark: #131c31;
@@ -26,11 +26,11 @@
             --success: #10b981;
             --warning: #f59e0b;
             --danger: #ef4444;
-            --blue-glow: rgba(37, 99, 235, 0.42);
-            --violet-glow: rgba(124, 58, 237, 0.35);
+            --blue-glow: rgba(37, 99, 235, 0.38);
+            --violet-glow: rgba(124, 58, 237, 0.32);
             --radius-md: 14px;
             --radius-lg: 20px;
-            --shadow-soft: 0 10px 28px -6px rgba(19, 28, 49, 0.08);
+            --shadow-card: 0 12px 30px -8px rgba(19, 28, 49, 0.08);
         }
 
         * {
@@ -43,7 +43,7 @@
             font-family: 'Noto Sans Devanagari', 'Plus Jakarta Sans', sans-serif;
             background-color: var(--bg-main);
             color: var(--text-dark);
-            line-height: 1.6;
+            line-height: 1.65;
             overflow-x: hidden;
         }
 
@@ -63,19 +63,13 @@
             color: #ffffff;
             border: none;
             padding: 11px 20px;
-            border-radius: 11px;
+            border-radius: 12px;
             font-family: inherit;
             font-size: 14.5px;
             font-weight: 700;
             cursor: pointer;
             box-shadow: 0 6px 18px var(--blue-glow), 0 0 10px var(--violet-glow);
-            transition: transform 0.2s ease, box-shadow 0.2s ease, opacity 0.2s ease;
-        }
-
-        .glow-btn:disabled {
-            opacity: 0.65;
-            cursor: not-allowed;
-            transform: none !important;
+            transition: transform 0.2s ease, box-shadow 0.2s ease;
         }
 
         .glow-btn::before {
@@ -85,7 +79,7 @@
             left: -100%;
             width: 55%;
             height: 100%;
-            background: linear-gradient(120deg, transparent, rgba(255,255,255,0.45), transparent);
+            background: linear-gradient(120deg, transparent, rgba(255, 255, 255, 0.45), transparent);
             transform: skewX(-25deg);
             animation: shineSweep 3.5s infinite;
         }
@@ -96,12 +90,12 @@
             100% { left: 160%; }
         }
 
-        .glow-btn:hover:not(:disabled) {
+        .glow-btn:hover {
             transform: translateY(-2px);
-            box-shadow: 0 10px 25px rgba(37, 99, 235, 0.55), 0 0 18px rgba(124, 58, 237, 0.45);
+            box-shadow: 0 10px 26px rgba(37, 99, 235, 0.55), 0 0 18px rgba(124, 58, 237, 0.45);
         }
 
-        .glow-btn:active:not(:disabled) {
+        .glow-btn:active {
             transform: scale(0.97);
         }
 
@@ -123,14 +117,14 @@
         .btn-sm {
             padding: 7px 13px;
             font-size: 13px;
-            border-radius: 8px;
+            border-radius: 9px;
         }
 
         /* ================= टॉप हेडर एवं बायाँ मेनू बटन ================= */
         .topbar {
             background: rgba(255, 255, 255, 0.92);
             backdrop-filter: blur(12px);
-            height: 70px;
+            height: 72px;
             padding: 0 22px;
             display: flex;
             align-items: center;
@@ -144,10 +138,9 @@
         .topbar-left {
             display: flex;
             align-items: center;
-            gap: 16px;
+            gap: 15px;
         }
 
-        /* बाएँ कोने का चमकने वाला मेनू बटन */
         .menu-toggle-btn {
             width: 44px;
             height: 44px;
@@ -160,7 +153,7 @@
             align-items: center;
             justify-content: center;
             cursor: pointer;
-            box-shadow: 0 4px 14px var(--blue-glow);
+            box-shadow: 0 5px 15px var(--blue-glow);
             transition: transform 0.2s ease;
         }
 
@@ -175,7 +168,7 @@
         }
 
         .brand-title {
-            font-size: 22px;
+            font-size: 23px;
             font-weight: 800;
             color: var(--text-dark);
         }
@@ -184,12 +177,12 @@
             color: var(--royal-blue);
         }
 
-        .admin-pill {
+        .admin-badge {
             background: #ede9fe;
             color: var(--violet-accent);
             font-size: 12px;
             font-weight: 700;
-            padding: 4px 10px;
+            padding: 4px 11px;
             border-radius: 50px;
         }
 
@@ -199,20 +192,21 @@
             gap: 12px;
         }
 
-        .admin-email-tag {
+        .admin-email-chip {
             font-size: 13.5px;
             font-weight: 600;
             color: var(--text-muted);
             background: var(--bg-main);
             padding: 6px 12px;
-            border-radius: 8px;
+            border-radius: 9px;
+            border: 1px solid var(--border-color);
         }
 
-        /* ================= बायाँ स्लाइड-आउट साइडबार मेनू (Left Corner Drawer) ================= */
+        /* ================= बायाँ स्लाइड-आउट साइडबार (Left Drawer with UL) ================= */
         .sidebar-backdrop {
             position: fixed;
             inset: 0;
-            background: rgba(19, 28, 49, 0.5);
+            background: rgba(19, 28, 49, 0.52);
             backdrop-filter: blur(3px);
             z-index: 1000;
             display: none;
@@ -225,8 +219,8 @@
         .sidebar {
             position: fixed;
             top: 0;
-            left: -290px;
-            width: 280px;
+            left: -295px;
+            width: 285px;
             height: 100vh;
             background: var(--sidebar-bg);
             color: #f8fafc;
@@ -250,7 +244,7 @@
         }
 
         .sidebar-header h3 {
-            font-size: 20px;
+            font-size: 19px;
             font-weight: 800;
             color: #ffffff;
         }
@@ -266,16 +260,21 @@
             cursor: pointer;
         }
 
-        .sidebar-menu {
+        .sidebar-nav {
             padding: 16px 14px;
             flex: 1;
             overflow-y: auto;
+        }
+
+        .sidebar-menu-list {
+            list-style: none;
             display: flex;
             flex-direction: column;
             gap: 6px;
         }
 
-        .menu-item {
+        .menu-btn {
+            width: 100%;
             display: flex;
             align-items: center;
             gap: 12px;
@@ -292,13 +291,13 @@
             transition: all 0.2s ease;
         }
 
-        .menu-item:hover {
+        .menu-btn:hover {
             background: var(--sidebar-hover);
             color: #ffffff;
             transform: translateX(4px);
         }
 
-        .menu-item.active {
+        .menu-btn.active {
             background: linear-gradient(135deg, var(--royal-blue), var(--violet-accent));
             color: #ffffff;
             box-shadow: 0 6px 16px var(--blue-glow);
@@ -313,7 +312,7 @@
         .main-container {
             max-width: 1280px;
             margin: 0 auto;
-            padding: 28px 22px 60px;
+            padding: 28px 22px 64px;
         }
 
         .page-section {
@@ -340,12 +339,12 @@
         }
 
         .section-header h2 {
-            font-size: 24px;
+            font-size: 25px;
             font-weight: 800;
             color: var(--text-dark);
         }
 
-        /* स्टैट्स कार्ड्स (4-Column Grid) */
+        /* स्टैट्स कार्ड्स */
         .stats-grid {
             display: grid;
             grid-template-columns: repeat(4, 1fr);
@@ -358,7 +357,7 @@
             padding: 22px;
             border-radius: var(--radius-md);
             border: 1px solid var(--border-color);
-            box-shadow: var(--shadow-soft);
+            box-shadow: var(--shadow-card);
             position: relative;
             overflow: hidden;
         }
@@ -386,22 +385,51 @@
             color: var(--text-dark);
         }
 
-        /* फॉर्म एवं कार्ड्स */
+        /* कार्ड एवं फॉर्म */
         .card-box {
             background: var(--bg-card);
             padding: 26px;
             border-radius: var(--radius-lg);
             border: 1px solid var(--border-color);
-            box-shadow: var(--shadow-soft);
+            box-shadow: var(--shadow-card);
             margin-bottom: 24px;
         }
 
         .card-box h3 {
-            font-size: 18.5px;
+            font-size: 19px;
             margin-bottom: 18px;
             color: var(--text-dark);
             border-bottom: 1px solid var(--border-color);
             padding-bottom: 10px;
+        }
+
+        /* सुव्यवस्थित UL गाइड लिस्ट */
+        .guide-list {
+            list-style: none;
+            display: grid;
+            grid-template-columns: repeat(2, 1fr);
+            gap: 12px;
+            margin-top: 16px;
+        }
+
+        .guide-list li {
+            background: var(--bg-soft);
+            border: 1px solid #dbeafe;
+            padding: 12px 15px;
+            border-radius: 11px;
+            font-size: 14px;
+            color: var(--text-dark);
+            padding-left: 34px;
+            position: relative;
+        }
+
+        .guide-list li::before {
+            content: "✓";
+            position: absolute;
+            left: 14px;
+            top: 11px;
+            color: var(--royal-blue);
+            font-weight: 800;
         }
 
         .form-grid {
@@ -422,13 +450,13 @@
 
         label {
             font-size: 13.5px;
-            font-weight: 600;
+            font-weight: 700;
             color: var(--text-dark);
         }
 
         input, select, textarea {
             padding: 11px 14px;
-            border-radius: 10px;
+            border-radius: 11px;
             border: 1.5px solid var(--border-color);
             background: #f8fafc;
             font-family: inherit;
@@ -476,14 +504,14 @@
 
         .badge {
             display: inline-block;
-            padding: 4px 10px;
+            padding: 4px 11px;
             border-radius: 50px;
             font-size: 12px;
             font-weight: 700;
         }
 
         .badge-pending { background: #fef3c7; color: #b45309; }
-        .badge-approved, .badge-live, .badge-published { background: #d1fae5; color: #065f46; }
+        .badge-approved, .badge-published { background: #d1fae5; color: #065f46; }
         .badge-draft { background: #e0e7ff; color: #3730a3; }
         .badge-cancelled { background: #fee2e2; color: #991b1b; }
 
@@ -492,7 +520,7 @@
             position: fixed;
             bottom: 24px;
             right: 24px;
-            background: #162036;
+            background: #162038;
             color: #ffffff;
             padding: 14px 22px;
             border-radius: 12px;
@@ -504,11 +532,11 @@
             border-left: 4px solid var(--success);
         }
 
-        /* लॉगिन ओवरले (Admin Security Gate) */
+        /* एडमिन लॉगिन ओवरले */
         #adminLoginOverlay {
             position: fixed;
             inset: 0;
-            background: linear-gradient(135deg, #eef4ff 0%, #f1f5fb 100%);
+            background: linear-gradient(135deg, #eef4ff 0%, #f2f5fb 100%);
             z-index: 3000;
             display: flex;
             align-items: center;
@@ -522,19 +550,19 @@
             width: 100%;
             padding: 36px 28px;
             border-radius: var(--radius-lg);
-            box-shadow: var(--shadow-soft);
+            box-shadow: var(--shadow-card);
             text-align: center;
             border: 1px solid var(--border-color);
         }
 
         @media (max-width: 992px) {
             .stats-grid { grid-template-columns: repeat(2, 1fr); }
-            .form-grid { grid-template-columns: repeat(2, 1fr); }
+            .form-grid, .guide-list { grid-template-columns: repeat(2, 1fr); }
         }
 
         @media (max-width: 640px) {
-            .stats-grid, .form-grid { grid-template-columns: 1fr; }
-            .admin-email-tag { display: none; }
+            .stats-grid, .form-grid, .guide-list { grid-template-columns: 1fr; }
+            .admin-email-chip { display: none; }
         }
     </style>
 </head>
@@ -543,9 +571,9 @@
     <!-- ================= एडमिन सिक्योरिटी लॉगिन गेट ================= -->
     <div id="adminLoginOverlay">
         <div class="login-gate-card">
-            <div style="width:52px;height:52px;margin:0 auto 14px;border-radius:14px;background:linear-gradient(135deg,#2563eb,#7c3aed);color:#fff;display:flex;align-items:center;justify-content:center;font-size:24px;font-weight:800;">E</div>
+            <div style="width:54px;height:54px;margin:0 auto 14px;border-radius:14px;background:linear-gradient(135deg,#2563eb,#7c3aed);color:#fff;display:flex;align-items:center;justify-content:center;font-size:25px;font-weight:800;">E</div>
             <h2 style="margin-bottom:8px;">EXAMORA एडमिन पैनल</h2>
-            <p style="font-size:14px;color:var(--text-muted);margin-bottom:24px;">केवल अधिकृत एडमिन ईमेल से ही मास्टर कंट्रोल पैनल खोला जा सकता है।</p>
+            <p style="font-size:14px;color:var(--text-muted);margin-bottom:24px;">परीक्षा शेड्यूल करने और पूरा सिस्टम नियंत्रित करने के लिए अधिकृत Google एडमिन से लॉगिन करें।</p>
             <button id="adminGoogleLoginBtn" class="glow-btn" style="width:100%;padding:14px;">
                 Google एडमिन से लॉगिन करें
             </button>
@@ -553,44 +581,45 @@
         </div>
     </div>
 
-    <!-- ================= टॉप हेडर (बाएँ कोने में मेनू बटन के साथ) ================= -->
+    <!-- ================= टॉप हेडर ================= -->
     <header class="topbar">
         <div class="topbar-left">
-            <!-- बाएँ कोने का मुख्य मेनू बटन -->
-            <button id="openMenuBtn" class="menu-toggle-btn" title="सभी कंट्रोल्स खोलें">☰</button>
+            <button id="openMenuBtn" class="menu-toggle-btn" title="मेनू खोलें">☰</button>
             <div class="brand-wrap">
                 <div class="brand-title">EXAM<span>ORA</span></div>
-                <span class="admin-pill">MASTER ADMIN</span>
+                <span class="admin-badge">ADMIN SCHEDULE & CONTROL</span>
             </div>
         </div>
         <div class="topbar-right">
-            <span id="adminEmailDisplay" class="admin-email-tag">admin@examora.in</span>
-            <button onclick="switchSection('exams')" class="glow-btn btn-sm">+ नई परीक्षा</button>
+            <span id="adminEmailDisplay" class="admin-email-chip">admin@examora.in</span>
+            <button onclick="switchSection('exams')" class="glow-btn btn-sm">+ परीक्षा शेड्यूल करें</button>
         </div>
     </header>
 
-    <!-- ================= बायाँ स्लाइड-आउट मेनू (All Controls Drawer) ================= -->
+    <!-- ================= बायाँ स्लाइड-आउट मेनू (UL List) ================= -->
     <div id="sidebarBackdrop" class="sidebar-backdrop"></div>
     <aside id="leftSidebar" class="sidebar">
         <div class="sidebar-header">
             <h3>कंट्रोल मेनू</h3>
             <button id="closeMenuBtn" class="close-sidebar-btn">&times;</button>
         </div>
-        <nav class="sidebar-menu">
-            <button class="menu-item active" data-target="dashboard" onclick="switchSection('dashboard')">📊 डैशबोर्ड ओवरव्यू</button>
-            <button class="menu-item" data-target="students" onclick="switchSection('students')">👨‍🎓 छात्र अप्रूवल एवं लिस्ट</button>
-            <button class="menu-item" data-target="academics" onclick="switchSection('academics')">🏫 स्कूल, कक्षा और विषय</button>
-            <button class="menu-item" data-target="exams" onclick="switchSection('exams')">📝 परीक्षा बनाएँ एवं पब्लिश करें</button>
-            <button class="menu-item" data-target="questions" onclick="switchSection('questions')">❓ प्रश्न बैंक (Question Builder)</button>
-            <button class="menu-item" data-target="results" onclick="switchSection('results')">🏆 रिज़ल्ट पब्लिश कंट्रोल</button>
-            <button class="menu-item" data-target="notifications" onclick="switchSection('notifications')">🔔 नोटिफिकेशन भेजें</button>
+        <nav class="sidebar-nav">
+            <ul class="sidebar-menu-list">
+                <li><button class="menu-btn active" data-target="dashboard" onclick="switchSection('dashboard')">📊 डैशबोर्ड ओवरव्यू</button></li>
+                <li><button class="menu-btn" data-target="students" onclick="switchSection('students')">👨‍🎓 छात्र अप्रूवल एवं लिस्ट</button></li>
+                <li><button class="menu-btn" data-target="academics" onclick="switchSection('academics')">🏫 स्कूल, कक्षा और विषय</button></li>
+                <li><button class="menu-btn" data-target="exams" onclick="switchSection('exams')">📅 परीक्षा शेड्यूल एवं पब्लिश</button></li>
+                <li><button class="menu-btn" data-target="questions" onclick="switchSection('questions')">❓ प्रश्न बैंक (Question Builder)</button></li>
+                <li><button class="menu-btn" data-target="results" onclick="switchSection('results')">🏆 रिज़ल्ट पब्लिश कंट्रोल</button></li>
+                <li><button class="menu-btn" data-target="notifications" onclick="switchSection('notifications')">🔔 नोटिफिकेशन भेजें</button></li>
+            </ul>
         </nav>
         <div class="sidebar-footer">
             <button id="adminLogoutBtn" class="glow-btn btn-danger" style="width:100%;">लॉगआउट करें</button>
         </div>
     </aside>
 
-    <!-- ================= मुख्य कार्यक्षेत्र (Main Control Area) ================= -->
+    <!-- ================= मुख्य कार्यक्षेत्र ================= -->
     <main class="main-container">
 
         <!-- 1. डैशबोर्ड ओवरव्यू -->
@@ -610,7 +639,7 @@
                     <div id="statPendingStudents" class="stat-value" style="color:var(--warning);">0</div>
                 </div>
                 <div class="stat-card">
-                    <div class="stat-label">कुल परीक्षाएँ (Exams)</div>
+                    <div class="stat-label">शेड्यूल परीक्षाएँ (Exams)</div>
                     <div id="statTotalExams" class="stat-value" style="color:var(--royal-blue);">0</div>
                 </div>
                 <div class="stat-card">
@@ -620,23 +649,30 @@
             </div>
 
             <div class="card-box">
-                <h3>त्वरित एडमिन शॉर्टकट्स (Quick Controls)</h3>
+                <h3>त्वरित कंट्रोल्स एवं शेड्यूल नियम</h3>
                 <div style="display:flex;flex-wrap:wrap;gap:14px;">
                     <button onclick="switchSection('students')" class="glow-btn btn-warning">⏳ पेंडिंग छात्र Approve करें</button>
-                    <button onclick="switchSection('questions')" class="glow-btn">➕ नए प्रश्न जोड़ें</button>
-                    <button onclick="switchSection('exams')" class="glow-btn btn-success">🚀 परीक्षा पब्लिश / लाइव करें</button>
-                    <button onclick="switchSection('results')" class="glow-btn">📢 रिज़ल्ट पब्लिश करें</button>
+                    <button onclick="switchSection('exams')" class="glow-btn btn-success">📅 नई परीक्षा शेड्यूल करें</button>
+                    <button onclick="switchSection('questions')" class="glow-btn">➕ प्रश्न बनाएँ एवं पब्लिश करें</button>
+                    <button onclick="switchSection('results')" class="glow-btn">🏆 रिज़ल्ट पब्लिश करें</button>
                 </div>
+
+                <ul class="guide-list">
+                    <li>परीक्षा शेड्यूल करते समय Start Time और End Time सही सेट करें।</li>
+                    <li>रिज़ल्ट रिलीज़ समय अपने आप परीक्षा समाप्त होने के 30 मिनट बाद सेट होता है।</li>
+                    <li>छात्र केवल उसी स्कूल और कक्षा की परीक्षा देख सकेंगे जो उन्हें Approve की गई है।</li>
+                    <li>प्रश्न जोड़ते समय सही उत्तर (Answer Key) सुरक्षित रूप से अलग सेव होता है।</li>
+                </ul>
             </div>
         </section>
 
-        <!-- 2. छात्र अप्रूवल एवं प्रबंधन -->
+        <!-- 2. छात्र अप्रूवल -->
         <section id="sec-students" class="page-section">
             <div class="section-header">
                 <h2>छात्र अप्रूवल एवं प्रबंधन</h2>
             </div>
             <div class="card-box">
-                <h3>सभी पंजीकृत छात्र (Approve / Reject कंट्रोल)</h3>
+                <h3>पंजीकृत छात्रों की सूची</h3>
                 <div class="table-wrap">
                     <table>
                         <thead>
@@ -646,8 +682,8 @@
                                 <th>स्कूल / कक्षा</th>
                                 <th>रोल नंबर</th>
                                 <th>ईमेल</th>
-                                <th>स्थिति (Status)</th>
-                                <th>एक्शन कंट्रोल</th>
+                                <th>स्थिति</th>
+                                <th>एक्शन</th>
                             </tr>
                         </thead>
                         <tbody id="studentsTableBody">
@@ -658,56 +694,53 @@
             </div>
         </section>
 
-        <!-- 3. स्कूल, कक्षा और विषय जोड़ें -->
+        <!-- 3. स्कूल, कक्षा और विषय -->
         <section id="sec-academics" class="page-section">
             <div class="section-header">
                 <h2>स्कूल, कक्षा और विषय सेटअप</h2>
             </div>
             <div class="form-grid">
-                <!-- नया स्कूल -->
                 <div class="card-box">
-                    <h3>1. नया स्कूल जोड़ें</h3>
+                    <h3>नया स्कूल जोड़ें</h3>
                     <div class="form-group" style="margin-bottom:14px;">
                         <label>स्कूल का नाम</label>
-                        <input type="text" id="newSchoolName" placeholder="उदा. Smart Public School Andharkotha">
+                        <input type="text" id="newSchoolName" placeholder="उदा. Smart Public School">
                     </div>
                     <button onclick="addSchool()" class="glow-btn" style="width:100%;">स्कूल सेव करें</button>
                 </div>
 
-                <!-- नई कक्षा -->
                 <div class="card-box">
-                    <h3>2. नई कक्षा (Class) जोड़ें</h3>
+                    <h3>नई कक्षा जोड़ें</h3>
                     <div class="form-group" style="margin-bottom:14px;">
                         <label>कक्षा का नाम</label>
-                        <input type="text" id="newClassName" placeholder="उदा. Class 10th">
+                        <input type="text" id="newClassName" placeholder="उदा. Class 10">
                     </div>
                     <button onclick="addClass()" class="glow-btn" style="width:100%;">कक्षा सेव करें</button>
                 </div>
 
-                <!-- नया विषय -->
                 <div class="card-box">
-                    <h3>3. नया विषय (Subject) जोड़ें</h3>
+                    <h3>नया विषय जोड़ें</h3>
                     <div class="form-group" style="margin-bottom:14px;">
                         <label>विषय का नाम</label>
-                        <input type="text" id="newSubjectName" placeholder="उदा. विज्ञान (Science)">
+                        <input type="text" id="newSubjectName" placeholder="उदा. Science">
                     </div>
                     <button onclick="addSubject()" class="glow-btn" style="width:100%;">विषय सेव करें</button>
                 </div>
             </div>
         </section>
 
-        <!-- 4. परीक्षा बनाएँ एवं पब्लिश करें -->
+        <!-- 4. परीक्षा शेड्यूल एवं पब्लिश -->
         <section id="sec-exams" class="page-section">
             <div class="section-header">
-                <h2>परीक्षा बनाएँ एवं पब्लिश (Live) करें</h2>
+                <h2>यहाँ से परीक्षा शेड्यूल करें</h2>
             </div>
 
             <div class="card-box">
-                <h3>नई परीक्षा शेड्यूल करें</h3>
+                <h3>नया एग्जाम शेड्यूल फ़ॉर्म</h3>
                 <div class="form-grid">
                     <div class="form-group">
                         <label>परीक्षा का नाम (Exam Title)</label>
-                        <input type="text" id="examTitle" placeholder="उदा. अर्धवार्षिक परीक्षा 2026">
+                        <input type="text" id="examTitle" placeholder="उदा. Unit Test 1 - Maths">
                     </div>
                     <div class="form-group">
                         <label>स्कूल चुनें</label>
@@ -722,7 +755,7 @@
                         <select id="examSubjectSelect"></select>
                     </div>
                     <div class="form-group">
-                        <label>अवधि (Duration - मिनट में)</label>
+                        <label>अवधि (मिनट में)</label>
                         <input type="number" id="examDuration" value="60" min="5">
                     </div>
                     <div class="form-group">
@@ -738,21 +771,20 @@
                         <input type="datetime-local" id="examEndTime">
                     </div>
                     <div class="form-group">
-                        <label>प्रारंभिक स्थिति</label>
+                        <label>शेड्यूल स्टेटस</label>
                         <select id="examInitialStatus">
-                            <option value="draft">Draft (केवल एडमिन को दिखेगा)</option>
-                            <option value="published">Published / Live (छात्रों को दिखेगा)</option>
+                            <option value="draft">Draft (छिपा हुआ)</option>
+                            <option value="published">Published (छात्रों के लिए लाइव/शेड्यूल)</option>
                         </select>
                     </div>
                     <div class="form-group full-width">
-                        <button id="createExamBtn" onclick="createExam()" class="glow-btn" style="width:100%;padding:14px;">परीक्षा सेव करें</button>
+                        <button onclick="createExam()" class="glow-btn" style="width:100%;padding:14px;">📅 परीक्षा शेड्यूल सेव करें</button>
                     </div>
                 </div>
             </div>
 
-            <!-- सभी परीक्षाओं की लिस्ट एवं पब्लिश कंट्रोल -->
             <div class="card-box">
-                <h3>सभी परीक्षाएँ (Publish / Unpublish / Cancel कंट्रोल)</h3>
+                <h3>शेड्यूल की गई परीक्षाएँ (Publish / Unpublish / Cancel)</h3>
                 <div class="table-wrap">
                     <table>
                         <thead>
@@ -760,9 +792,9 @@
                                 <th>परीक्षा का नाम</th>
                                 <th>स्कूल / कक्षा</th>
                                 <th>विषय</th>
-                                <th>समय एवं अवधि</th>
+                                <th>शुरू - समाप्त समय</th>
                                 <th>स्थिति</th>
-                                <th>पब्लिश कंट्रोल</th>
+                                <th>कंट्रोल</th>
                             </tr>
                         </thead>
                         <tbody id="examsTableBody">
@@ -773,21 +805,21 @@
             </div>
         </section>
 
-        <!-- 5. प्रश्न बैंक (Question Builder & Publisher) -->
+        <!-- 5. प्रश्न बैंक -->
         <section id="sec-questions" class="page-section">
             <div class="section-header">
-                <h2>प्रश्न बनाएँ एवं परीक्षा में जोड़ें</h2>
+                <h2>प्रश्न बनाएँ एवं पब्लिश करें</h2>
             </div>
 
             <div class="card-box">
                 <h3>नया प्रश्न जोड़ें (MCQ या True/False)</h3>
                 <div class="form-grid">
                     <div class="form-group">
-                        <label>परीक्षा चुनें (Select Exam)</label>
+                        <label>परीक्षा चुनें</label>
                         <select id="qExamSelect" onchange="loadQuestionsForExam()"></select>
                     </div>
                     <div class="form-group">
-                        <label>प्रश्न का प्रकार (Question Type)</label>
+                        <label>प्रश्न का प्रकार</label>
                         <select id="qTypeSelect" onchange="toggleQuestionOptions()">
                             <option value="mcq">Multiple Choice (A, B, C, D)</option>
                             <option value="tf">True / False (सही / गलत)</option>
@@ -798,30 +830,29 @@
                         <input type="number" id="qMarks" value="1" min="1">
                     </div>
                     <div class="form-group full-width">
-                        <label>प्रश्न लिखें (Question Text)</label>
-                        <textarea id="qText" rows="3" placeholder="यहाँ अपना प्रश्न लिखें..."></textarea>
+                        <label>प्रश्न लिखें</label>
+                        <textarea id="qText" rows="3" placeholder="यहाँ प्रश्न लिखें..."></textarea>
                     </div>
 
-                    <!-- MCQ विकल्प -->
                     <div class="form-group mcq-field">
                         <label>विकल्प A</label>
-                        <input type="text" id="optA" placeholder="विकल्प A लिखें">
+                        <input type="text" id="optA" placeholder="विकल्प A">
                     </div>
                     <div class="form-group mcq-field">
                         <label>विकल्प B</label>
-                        <input type="text" id="optB" placeholder="विकल्प B लिखें">
+                        <input type="text" id="optB" placeholder="विकल्प B">
                     </div>
                     <div class="form-group mcq-field">
                         <label>विकल्प C</label>
-                        <input type="text" id="optC" placeholder="विकल्प C लिखें">
+                        <input type="text" id="optC" placeholder="विकल्प C">
                     </div>
                     <div class="form-group mcq-field">
                         <label>विकल्प D</label>
-                        <input type="text" id="optD" placeholder="विकल्प D लिखें">
+                        <input type="text" id="optD" placeholder="विकल्प D">
                     </div>
 
                     <div class="form-group">
-                        <label>सही उत्तर चुनें (Correct Answer)</label>
+                        <label>सही उत्तर चुनें</label>
                         <select id="qCorrectOption">
                             <option value="A">विकल्प A</option>
                             <option value="B">विकल्प B</option>
@@ -831,12 +862,11 @@
                     </div>
 
                     <div class="form-group full-width">
-                        <button id="addQuestionBtn" onclick="addQuestionToExam()" class="glow-btn" style="width:100%;padding:14px;">प्रश्न सेव एवं पब्लिश करें</button>
+                        <button onclick="addQuestionToExam()" class="glow-btn" style="width:100%;padding:14px;">प्रश्न सेव एवं पब्लिश करें</button>
                     </div>
                 </div>
             </div>
 
-            <!-- चुनी गई परीक्षा के प्रश्न -->
             <div class="card-box">
                 <h3>इस परीक्षा के जोड़े गए प्रश्न</h3>
                 <div class="table-wrap">
@@ -867,22 +897,19 @@
 
             <div class="card-box">
                 <h3>परीक्षा का रिज़ल्ट पब्लिश करें</h3>
-                <p style="font-size:14px;color:var(--text-muted);margin-bottom:16px;">
-                    यहाँ से आप किसी भी परीक्षा के सभी सबमिट किए गए उत्तरों की जाँच करके रिज़ल्ट जनरेट और छात्रों के लिए तुरंत <strong>Publish</strong> कर सकते हैं।
-                </p>
                 <div class="form-grid" style="align-items:end;">
                     <div class="form-group">
                         <label>परीक्षा चुनें</label>
                         <select id="resExamSelect"></select>
                     </div>
                     <div class="form-group">
-                        <button id="publishResultBtn" onclick="publishExamResultsNow()" class="glow-btn btn-success">🏆 रिज़ल्ट जनरेट और पब्लिश करें</button>
+                        <button onclick="publishExamResultsNow()" class="glow-btn btn-success">🏆 रिज़ल्ट जनरेट और पब्लिश करें</button>
                     </div>
                 </div>
             </div>
 
             <div class="card-box">
-                <h3>प्रकाशित रिज़ल्ट्स सूची</h3>
+                <h3>प्रकाशित रिज़ल्ट्स</h3>
                 <div class="table-wrap">
                     <table>
                         <thead>
@@ -902,27 +929,27 @@
             </div>
         </section>
 
-        <!-- 7. नोटिफिकेशन ब्रॉडकास्ट -->
+        <!-- 7. नोटिफिकेशन -->
         <section id="sec-notifications" class="page-section">
             <div class="section-header">
-                <h2>छात्रों को सूचना (Notification) भेजें</h2>
+                <h2>छात्रों को सूचना भेजें</h2>
             </div>
             <div class="card-box">
                 <h3>नई सूचना पब्लिश करें</h3>
                 <div class="form-grid">
                     <div class="form-group">
-                        <label>सूचना का शीर्षक (Title)</label>
-                        <input type="text" id="notifTitle" placeholder="उदा. कल गणित की परीक्षा समय पर होगी">
+                        <label>शीर्षक</label>
+                        <input type="text" id="notifTitle" placeholder="सूचना का शीर्षक">
                     </div>
                     <div class="form-group">
-                        <label>लक्षित स्कूल (सभी के लिए खाली छोड़ें)</label>
+                        <label>लक्षित स्कूल</label>
                         <select id="notifSchoolSelect">
                             <option value="ALL">सभी स्कूल</option>
                         </select>
                     </div>
                     <div class="form-group full-width">
-                        <label>संदेश (Message)</label>
-                        <textarea id="notifMessage" rows="3" placeholder="यहाँ सूचना का पूरा विवरण लिखें..."></textarea>
+                        <label>संदेश</label>
+                        <textarea id="notifMessage" rows="3" placeholder="यहाँ सूचना लिखें..."></textarea>
                     </div>
                     <div class="form-group full-width">
                         <button onclick="sendGlobalNotification()" class="glow-btn" style="width:100%;">🔔 सूचना पब्लिश करें</button>
@@ -933,7 +960,6 @@
 
     </main>
 
-    <!-- टोस्ट अलर्ट -->
     <div id="toastBox"></div>
 
     <!-- ================= UI Drawer & Helper Script ================= -->
@@ -956,10 +982,10 @@
 
         window.switchSection = function(sectionKey) {
             document.querySelectorAll('.page-section').forEach(sec => sec.classList.remove('active'));
-            document.querySelectorAll('.menu-item').forEach(btn => btn.classList.remove('active'));
+            document.querySelectorAll('.menu-btn').forEach(btn => btn.classList.remove('active'));
 
             document.getElementById(`sec-${sectionKey}`).classList.add('active');
-            const activeBtn = document.querySelector(`.menu-item[data-target="${sectionKey}"]`);
+            const activeBtn = document.querySelector(`.menu-btn[data-target="${sectionKey}"]`);
             if (activeBtn) activeBtn.classList.add('active');
 
             closeSidebar();
@@ -996,7 +1022,7 @@
         };
     </script>
 
-    <!-- ================= Firebase ES Module Admin Logic ================= -->
+    <!-- ================= Firebase ES Module Admin Logic (examora-60898) ================= -->
     <script type="module">
         import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
         import { getAuth, GoogleAuthProvider, signInWithPopup, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
@@ -1004,7 +1030,6 @@
             getFirestore, collection, doc, addDoc, setDoc, getDoc, getDocs, updateDoc, deleteDoc, serverTimestamp, Timestamp, query, where 
         } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
-        // आपका लाइव Firebase Project Config (EXAMORA)
         const firebaseConfig = {
             apiKey: "AIzaSyCJsjRwpawsibpZwmGWT-MaVwCnzVtIdsU",
             authDomain: "examora-60898.firebaseapp.com",
@@ -1015,7 +1040,6 @@
             measurementId: "G-5FTTRMLF73"
         };
 
-        // अधिकृत एडमिन ईमेल (सुरक्षा के लिए)
         const AUTHORIZED_ADMINS = ["bananacricks.pvt.ltd@gmail.com"];
 
         const app = initializeApp(firebaseConfig);
@@ -1023,7 +1047,6 @@
         const db = getFirestore(app);
         const provider = new GoogleAuthProvider();
 
-        // Admin Login
         document.getElementById('adminGoogleLoginBtn').addEventListener('click', async () => {
             try {
                 await signInWithPopup(auth, provider);
@@ -1060,23 +1083,16 @@
             loadAllAdminData();
         });
 
-        // सभी एडमिन डेटा लोड करना
         window.loadAllAdminData = async function() {
-            try {
-                await Promise.all([
-                    loadAcademicsDropdowns(),
-                    loadStudentsList(),
-                    loadExamsList(),
-                    loadResultsList()
-                ]);
-                showToast("सारा एडमिन डेटा अपडेट हो गया!");
-            } catch (err) {
-                console.error(err);
-                showToast("डेटा लोड करने में त्रुटि: " + err.message, true);
-            }
+            await Promise.all([
+                loadAcademicsDropdowns(),
+                loadStudentsList(),
+                loadExamsList(),
+                loadResultsList()
+            ]);
+            showToast("सारा एडमिन डेटा अपडेट हो गया!");
         };
 
-        // 1. स्कूल, कक्षा और विषय जोड़ना व लोड करना
         window.addSchool = async function() {
             const name = document.getElementById('newSchoolName').value.trim();
             if (!name) return showToast("स्कूल का नाम लिखें", true);
@@ -1113,47 +1129,39 @@
 
             const schoolSel = document.getElementById('examSchoolSelect');
             const notifSchoolSel = document.getElementById('notifSchoolSelect');
-            schoolSel.innerHTML = schoolsSnap.empty ? `<option value="">-- पहले स्कूल जोड़ें --</option>` : "";
+            schoolSel.innerHTML = "";
             notifSchoolSel.innerHTML = `<option value="ALL">सभी स्कूल</option>`;
             schoolsSnap.forEach(d => {
-                const opt = `<option value="${d.id}" data-name="${d.data().name}">${d.data().name}</option>`;
+                const opt = `<option value="${d.id}">${d.data().name}</option>`;
                 schoolSel.innerHTML += opt;
                 notifSchoolSel.innerHTML += opt;
             });
 
             const classSel = document.getElementById('examClassSelect');
-            classSel.innerHTML = classesSnap.empty ? `<option value="">-- पहले कक्षा जोड़ें --</option>` : "";
+            classSel.innerHTML = "";
             classesSnap.forEach(d => {
-                classSel.innerHTML += `<option value="${d.id}" data-name="${d.data().name}">${d.data().name}</option>`;
+                classSel.innerHTML += `<option value="${d.id}">${d.data().name}</option>`;
             });
 
             const subSel = document.getElementById('examSubjectSelect');
-            subSel.innerHTML = subjectsSnap.empty ? `<option value="">-- पहले विषय जोड़ें --</option>` : "";
+            subSel.innerHTML = "";
             subjectsSnap.forEach(d => {
-                subSel.innerHTML += `<option value="${d.id}" data-name="${d.data().name}">${d.data().name}</option>`;
+                subSel.innerHTML += `<option value="${d.id}">${d.data().name}</option>`;
             });
         }
 
-        // 2. छात्र अप्रूवल एवं लिस्ट
         async function loadStudentsList() {
             const snap = await getDocs(collection(db, "users"));
             const tbody = document.getElementById('studentsTableBody');
             tbody.innerHTML = "";
 
-            if (snap.empty) {
-                tbody.innerHTML = `<tr><td colspan="7" style="text-align:center;color:var(--text-muted);">अभी तक कोई छात्र पंजीकृत नहीं है।</td></tr>`;
-                document.getElementById('statTotalStudents').textContent = 0;
-                document.getElementById('statPendingStudents').textContent = 0;
-                return;
-            }
-
             let total = 0, pending = 0;
             snap.forEach(docSnap => {
                 total++;
                 const s = docSnap.data();
-                if ((s.status || 'pending') === "pending") pending++;
+                if (s.status === "pending") pending++;
 
-                const badgeClass = s.status === "approved" ? "badge-approved" : (s.status === "rejected" ? "badge-cancelled" : "badge-pending");
+                const badgeClass = s.status === "approved" ? "badge-approved" : (s.status === "pending" ? "badge-pending" : "badge-cancelled");
                 tbody.innerHTML += `
                     <tr>
                         <td><strong>${s.fullName || '-'}</strong></td>
@@ -1162,7 +1170,7 @@
                         <td>${s.rollNumber || '-'}</td>
                         <td>${s.email || '-'}</td>
                         <td><span class="badge ${badgeClass}">${(s.status || 'pending').toUpperCase()}</span></td>
-                        <td style="white-space:nowrap;">
+                        <td>
                             <button onclick="updateStudentStatus('${docSnap.id}', 'approved')" class="glow-btn btn-success btn-sm">Approve</button>
                             <button onclick="updateStudentStatus('${docSnap.id}', 'rejected')" class="glow-btn btn-danger btn-sm">Reject</button>
                         </td>
@@ -1176,7 +1184,6 @@
 
         window.updateStudentStatus = async function(uid, newStatus) {
             await updateDoc(doc(db, "users", uid), { status: newStatus });
-            // छात्र को इन-ऐप नोटिफिकेशन भी भेजें
             await addDoc(collection(db, "notifications"), {
                 uid: uid,
                 title: newStatus === "approved" ? "अकाउंट अप्रूव हो गया!" : "अकाउंट स्थिति अपडेट",
@@ -1187,9 +1194,7 @@
             loadStudentsList();
         };
 
-        // 3. परीक्षा बनाएँ एवं पब्लिश करें
         window.createExam = async function() {
-            const btn = document.getElementById('createExamBtn');
             const title = document.getElementById('examTitle').value.trim();
             const schoolSel = document.getElementById('examSchoolSelect');
             const classSel = document.getElementById('examClassSelect');
@@ -1200,44 +1205,38 @@
             const endVal = document.getElementById('examEndTime').value;
             const status = document.getElementById('examInitialStatus').value;
 
-            if (!title || !startVal || !endVal || !schoolSel.value || !classSel.value || !subSel.value) {
-                return showToast("कृपया परीक्षा का नाम, स्कूल, कक्षा, विषय और समय भरें!", true);
+            if (!title || !startVal || !endVal) {
+                return showToast("कृपया परीक्षा का नाम और शुरू/समाप्त समय भरें!", true);
             }
 
             const startDate = new Date(startVal);
             const endDate = new Date(endVal);
             if (endDate <= startDate) {
-                return showToast("समाप्त होने का समय शुरू होने के समय के बाद का होना चाहिए!", true);
+                return showToast("समाप्त होने का समय (End Time), शुरू होने के समय के बाद होना चाहिए!", true);
             }
 
-            btn.disabled = true;
-            try {
-                // परीक्षा समाप्त होने के 30 मिनट बाद का रिज़ल्ट रिलीज टाइम
-                const releaseDate = new Date(endDate.getTime() + 30 * 60000);
+            const releaseDate = new Date(endDate.getTime() + 30 * 60000);
 
-                await addDoc(collection(db, "examinations"), {
-                    title,
-                    schoolId: schoolSel.value,
-                    schoolName: schoolSel.options[schoolSel.selectedIndex]?.text || "",
-                    classId: classSel.value,
-                    className: classSel.options[classSel.selectedIndex]?.text || "",
-                    subjectId: subSel.value,
-                    subjectName: subSel.options[subSel.selectedIndex]?.text || "",
-                    durationMinutes: duration,
-                    totalMarks: totalMarks,
-                    startTime: Timestamp.fromDate(startDate),
-                    endTime: Timestamp.fromDate(endDate),
-                    resultReleaseTime: Timestamp.fromDate(releaseDate),
-                    status: status,
-                    createdAt: serverTimestamp()
-                });
+            await addDoc(collection(db, "examinations"), {
+                title,
+                schoolId: schoolSel.value,
+                schoolName: schoolSel.options[schoolSel.selectedIndex]?.text || "",
+                classId: classSel.value,
+                className: classSel.options[classSel.selectedIndex]?.text || "",
+                subjectId: subSel.value,
+                subjectName: subSel.options[subSel.selectedIndex]?.text || "",
+                durationMinutes: duration,
+                totalMarks: totalMarks,
+                startTime: Timestamp.fromDate(startDate),
+                endTime: Timestamp.fromDate(endDate),
+                resultReleaseTime: Timestamp.fromDate(releaseDate),
+                status: status,
+                createdAt: serverTimestamp()
+            });
 
-                document.getElementById('examTitle').value = "";
-                showToast("नई परीक्षा सफलतापूर्वक बन गई!");
-                loadExamsList();
-            } finally {
-                btn.disabled = false;
-            }
+            document.getElementById('examTitle').value = "";
+            showToast("परीक्षा सफलतापूर्वक शेड्यूल हो गई!");
+            loadExamsList();
         };
 
         async function loadExamsList() {
@@ -1250,12 +1249,6 @@
             qExamSel.innerHTML = `<option value="">-- परीक्षा चुनें --</option>`;
             resExamSel.innerHTML = `<option value="">-- परीक्षा चुनें --</option>`;
 
-            if (snap.empty) {
-                tbody.innerHTML = `<tr><td colspan="6" style="text-align:center;color:var(--text-muted);">अभी तक कोई परीक्षा नहीं बनाई गई है।</td></tr>`;
-                document.getElementById('statTotalExams').textContent = 0;
-                return;
-            }
-
             let count = 0;
             snap.forEach(docSnap => {
                 count++;
@@ -1264,18 +1257,20 @@
                 qExamSel.innerHTML += optionTag;
                 resExamSel.innerHTML += optionTag;
 
+                const startStr = ex.startTime?.toDate ? ex.startTime.toDate().toLocaleString('hi-IN') : '-';
+                const endStr = ex.endTime?.toDate ? ex.endTime.toDate().toLocaleString('hi-IN') : '-';
                 const badgeCls = ex.status === "published" ? "badge-published" : (ex.status === "cancelled" ? "badge-cancelled" : "badge-draft");
 
                 tbody.innerHTML += `
                     <tr>
-                        <td><strong>${ex.title}</strong></td>
+                        <td><strong>${ex.title}</strong><br><small>${ex.durationMinutes} मिनट | ${ex.totalMarks} अंक</small></td>
                         <td>${ex.schoolName}<br><small>${ex.className}</small></td>
                         <td>${ex.subjectName}</td>
-                        <td>${ex.durationMinutes} मिनट</td>
+                        <td><small>शुरू: ${startStr}<br>अंत: ${endStr}</small></td>
                         <td><span class="badge ${badgeCls}">${ex.status.toUpperCase()}</span></td>
-                        <td style="white-space:nowrap;">
-                            <button onclick="changeExamStatus('${docSnap.id}', 'published')" class="glow-btn btn-success btn-sm">Publish / Live</button>
-                            <button onclick="changeExamStatus('${docSnap.id}', 'draft')" class="glow-btn btn-warning btn-sm">Unpublish</button>
+                        <td>
+                            <button onclick="changeExamStatus('${docSnap.id}', 'published')" class="glow-btn btn-success btn-sm">Publish</button>
+                            <button onclick="changeExamStatus('${docSnap.id}', 'draft')" class="glow-btn btn-warning btn-sm">Draft</button>
                             <button onclick="changeExamStatus('${docSnap.id}', 'cancelled')" class="glow-btn btn-danger btn-sm">Cancel</button>
                         </td>
                     </tr>
@@ -1286,13 +1281,11 @@
 
         window.changeExamStatus = async function(examId, status) {
             await updateDoc(doc(db, "examinations", examId), { status });
-            showToast(`परीक्षा की स्थिति अब ${status.toUpperCase()} है!`);
+            showToast(`परीक्षा की स्थिति ${status.toUpperCase()} कर दी गई!`);
             loadExamsList();
         };
 
-        // 4. प्रश्न जोड़ना (Question Builder - Secure Split Architecture)
         window.addQuestionToExam = async function() {
-            const btn = document.getElementById('addQuestionBtn');
             const examId = document.getElementById('qExamSelect').value;
             const qType = document.getElementById('qTypeSelect').value;
             const marks = Number(document.getElementById('qMarks').value);
@@ -1311,41 +1304,31 @@
                     C: document.getElementById('optC').value.trim(),
                     D: document.getElementById('optD').value.trim()
                 };
-                if (!options.A || !options.B || !options.C || !options.D) {
-                    return showToast("कृपया चारों विकल्प (A, B, C, D) भरें!", true);
-                }
             } else {
                 options = { True: "True (सही)", False: "False (गलत)" };
             }
 
-            btn.disabled = true;
-            try {
-                // 1. पब्लिक प्रश्न (बिना सही उत्तर के - ताकि परीक्षा के समय छात्र चीटिंग न कर सकें)
-                const pubRef = await addDoc(collection(db, "examinations", examId, "questions_public"), {
-                    questionText: qText,
-                    type: qType,
-                    options: options,
-                    marks: marks,
-                    createdAt: serverTimestamp()
-                });
+            const pubRef = await addDoc(collection(db, "examinations", examId, "questions_public"), {
+                questionText: qText,
+                type: qType,
+                options: options,
+                marks: marks,
+                createdAt: serverTimestamp()
+            });
 
-                // 2. सुरक्षित उत्तर कुंजी (Answer Key - केवल रिज़ल्ट पब्लिश होने पर खुलेगी)
-                await setDoc(doc(db, "examinations", examId, "questions_keys", pubRef.id), {
-                    correctOption: correctOption,
-                    marks: marks
-                });
+            await setDoc(doc(db, "examinations", examId, "questions_keys", pubRef.id), {
+                correctOption: correctOption,
+                marks: marks
+            });
 
-                document.getElementById('qText').value = "";
-                document.getElementById('optA').value = "";
-                document.getElementById('optB').value = "";
-                document.getElementById('optC').value = "";
-                document.getElementById('optD').value = "";
+            document.getElementById('qText').value = "";
+            document.getElementById('optA').value = "";
+            document.getElementById('optB').value = "";
+            document.getElementById('optC').value = "";
+            document.getElementById('optD').value = "";
 
-                showToast("प्रश्न और सही उत्तर सुरक्षित रूप से पब्लिश हो गए!");
-                loadQuestionsForExam();
-            } finally {
-                btn.disabled = false;
-            }
+            showToast("प्रश्न सुरक्षित रूप से सेव और पब्लिश हो गया!");
+            loadQuestionsForExam();
         };
 
         window.loadQuestionsForExam = async function() {
@@ -1360,11 +1343,6 @@
                 getDocs(collection(db, "examinations", examId, "questions_public")),
                 getDocs(collection(db, "examinations", examId, "questions_keys"))
             ]);
-
-            if (pubSnap.empty) {
-                tbody.innerHTML = `<tr><td colspan="6" style="text-align:center;color:var(--text-muted);">इस परीक्षा में अभी कोई प्रश्न नहीं जोड़ा गया है।</td></tr>`;
-                return;
-            }
 
             const keysMap = {};
             keySnap.forEach(k => keysMap[k.id] = k.data().correctOption);
@@ -1393,102 +1371,85 @@
             loadQuestionsForExam();
         };
 
-        // 5. रिज़ल्ट जनरेट और पब्लिश करना
         window.publishExamResultsNow = async function() {
-            const btn = document.getElementById('publishResultBtn');
             const examId = document.getElementById('resExamSelect').value;
             if (!examId) return showToast("कृपया पहले कोई परीक्षा चुनें!", true);
 
-            btn.disabled = true;
-            try {
-                const examSnap = await getDoc(doc(db, "examinations", examId));
-                if (!examSnap.exists()) return;
-                const examData = examSnap.data();
+            const examSnap = await getDoc(doc(db, "examinations", examId));
+            if (!examSnap.exists()) return;
+            const examData = examSnap.data();
 
-                // सही उत्तर लोड करें
-                const keysSnap = await getDocs(collection(db, "examinations", examId, "questions_keys"));
-                const answerKeys = {};
-                let totalPossibleMarks = 0;
-                keysSnap.forEach(k => {
-                    answerKeys[k.id] = k.data();
-                    totalPossibleMarks += Number(k.data().marks || 1);
-                });
+            const keysSnap = await getDocs(collection(db, "examinations", examId, "questions_keys"));
+            const answerKeys = {};
+            let totalPossibleMarks = 0;
+            keysSnap.forEach(k => {
+                answerKeys[k.id] = k.data();
+                totalPossibleMarks += Number(k.data().marks || 1);
+            });
 
-                // इस परीक्षा के सभी Attempts लाएँ
-                const attemptsQ = query(collection(db, "exam_attempts"), where("examId", "==", examId));
-                const attemptsSnap = await getDocs(attemptsQ);
+            const attemptsQ = query(collection(db, "exam_attempts"), where("examId", "==", examId));
+            const attemptsSnap = await getDocs(attemptsQ);
 
-                if (attemptsSnap.empty) {
-                    return showToast("इस परीक्षा के लिए अभी तक किसी छात्र ने उत्तर सबमिट नहीं किया है।", true);
-                }
-
-                let generatedCount = 0;
-                for (const attDoc of attemptsSnap.docs) {
-                    const att = attDoc.data();
-                    const userAnswers = att.answers || {};
-                    let obtained = 0, correct = 0, incorrect = 0, unanswered = 0;
-
-                    Object.keys(answerKeys).forEach(qId => {
-                        const studentAns = userAnswers[qId];
-                        if (!studentAns) {
-                            unanswered++;
-                        } else if (studentAns === answerKeys[qId].correctOption) {
-                            correct++;
-                            obtained += Number(answerKeys[qId].marks || 1);
-                        } else {
-                            incorrect++;
-                        }
-                    });
-
-                    const percentage = totalPossibleMarks > 0 ? Math.round((obtained / totalPossibleMarks) * 100) : 0;
-
-                    await setDoc(doc(db, "results", `${examId}_${att.uid}`), {
-                        uid: att.uid,
-                        studentName: att.studentName || "छात्र",
-                        schoolId: examData.schoolId,
-                        schoolName: examData.schoolName,
-                        classId: examData.classId,
-                        className: examData.className,
-                        subjectName: examData.subjectName,
-                        examId: examId,
-                        examTitle: examData.title,
-                        totalQuestions: Object.keys(answerKeys).length,
-                        correctAnswers: correct,
-                        incorrectAnswers: incorrect,
-                        unansweredQuestions: unanswered,
-                        totalMarks: totalPossibleMarks,
-                        obtainedMarks: obtained,
-                        percentage: percentage,
-                        passed: percentage >= 33,
-                        resultReleaseTime: Timestamp.now(), // तुरंत पब्लिश
-                        publishedAt: serverTimestamp()
-                    });
-                    generatedCount++;
-                }
-
-                // परीक्षा का रिज़ल्ट रिलीज टाइम भी अभी का अपडेट कर दें
-                await updateDoc(doc(db, "examinations", examId), {
-                    resultReleaseTime: Timestamp.now()
-                });
-
-                showToast(`${generatedCount} छात्रों का रिज़ल्ट जनरेट और पब्लिश हो गया!`);
-                loadResultsList();
-            } finally {
-                btn.disabled = false;
+            if (attemptsSnap.empty) {
+                return showToast("इस परीक्षा के लिए अभी तक कोई सबमिशन नहीं मिला है।", true);
             }
+
+            let generatedCount = 0;
+            for (const attDoc of attemptsSnap.docs) {
+                const att = attDoc.data();
+                const userAnswers = att.answers || {};
+                let obtained = 0, correct = 0, incorrect = 0, unanswered = 0;
+
+                Object.keys(answerKeys).forEach(qId => {
+                    const studentAns = userAnswers[qId];
+                    if (!studentAns) {
+                        unanswered++;
+                    } else if (studentAns === answerKeys[qId].correctOption) {
+                        correct++;
+                        obtained += Number(answerKeys[qId].marks || 1);
+                    } else {
+                        incorrect++;
+                    }
+                });
+
+                const percentage = totalPossibleMarks > 0 ? Math.round((obtained / totalPossibleMarks) * 100) : 0;
+
+                await setDoc(doc(db, "results", `${examId}_${att.uid}`), {
+                    uid: att.uid,
+                    studentName: att.studentName || "छात्र",
+                    schoolId: examData.schoolId,
+                    schoolName: examData.schoolName,
+                    classId: examData.classId,
+                    className: examData.className,
+                    subjectName: examData.subjectName,
+                    examId: examId,
+                    examTitle: examData.title,
+                    totalQuestions: Object.keys(answerKeys).length,
+                    correctAnswers: correct,
+                    incorrectAnswers: incorrect,
+                    unansweredQuestions: unanswered,
+                    totalMarks: totalPossibleMarks,
+                    obtainedMarks: obtained,
+                    percentage: percentage,
+                    passed: percentage >= 33,
+                    resultReleaseTime: Timestamp.now(),
+                    publishedAt: serverTimestamp()
+                });
+                generatedCount++;
+            }
+
+            await updateDoc(doc(db, "examinations", examId), {
+                resultReleaseTime: Timestamp.now()
+            });
+
+            showToast(`${generatedCount} छात्रों का रिज़ल्ट पब्लिश हो गया!`);
+            loadResultsList();
         };
 
         async function loadResultsList() {
             const snap = await getDocs(collection(db, "results"));
             const tbody = document.getElementById('resultsTableBody');
             tbody.innerHTML = "";
-
-            if (snap.empty) {
-                tbody.innerHTML = `<tr><td colspan="5" style="text-align:center;color:var(--text-muted);">अभी तक कोई रिज़ल्ट प्रकाशित नहीं हुआ है।</td></tr>`;
-                document.getElementById('statPublishedResults').textContent = 0;
-                return;
-            }
-
             let count = 0;
             snap.forEach(rDoc => {
                 count++;
@@ -1506,7 +1467,6 @@
             document.getElementById('statPublishedResults').textContent = count;
         }
 
-        // 6. नोटिफिकेशन ब्रॉडकास्ट
         window.sendGlobalNotification = async function() {
             const title = document.getElementById('notifTitle').value.trim();
             const message = document.getElementById('notifMessage').value.trim();
@@ -1523,7 +1483,7 @@
 
             document.getElementById('notifTitle').value = "";
             document.getElementById('notifMessage').value = "";
-            showToast("सूचना सभी छात्रों के डैशबोर्ड पर भेज दी गई!");
+            showToast("सूचना भेज दी गई!");
         };
     </script>
 </body>
