@@ -1,3 +1,4 @@
+r
 <!DOCTYPE html>
 <html lang="hi">
 <head>
@@ -68,7 +69,13 @@
             font-weight: 700;
             cursor: pointer;
             box-shadow: 0 6px 18px var(--blue-glow), 0 0 10px var(--violet-glow);
-            transition: transform 0.2s ease, box-shadow 0.2s ease;
+            transition: transform 0.2s ease, box-shadow 0.2s ease, opacity 0.2s ease;
+        }
+
+        .glow-btn:disabled {
+            opacity: 0.65;
+            cursor: not-allowed;
+            transform: none !important;
         }
 
         .glow-btn::before {
@@ -89,12 +96,12 @@
             100% { left: 160%; }
         }
 
-        .glow-btn:hover {
+        .glow-btn:hover:not(:disabled) {
             transform: translateY(-2px);
             box-shadow: 0 10px 25px rgba(37, 99, 235, 0.55), 0 0 18px rgba(124, 58, 237, 0.45);
         }
 
-        .glow-btn:active {
+        .glow-btn:active:not(:disabled) {
             transform: scale(0.97);
         }
 
@@ -662,7 +669,7 @@
                     <h3>1. नया स्कूल जोड़ें</h3>
                     <div class="form-group" style="margin-bottom:14px;">
                         <label>स्कूल का नाम</label>
-                        <input type="text" id="newSchoolName" placeholder="उदा. Smart Public School">
+                        <input type="text" id="newSchoolName" placeholder="उदा. Smart Public School Andharkotha">
                     </div>
                     <button onclick="addSchool()" class="glow-btn" style="width:100%;">स्कूल सेव करें</button>
                 </div>
@@ -738,7 +745,7 @@
                         </select>
                     </div>
                     <div class="form-group full-width">
-                        <button onclick="createExam()" class="glow-btn" style="width:100%;padding:14px;">परीक्षा सेव करें</button>
+                        <button id="createExamBtn" onclick="createExam()" class="glow-btn" style="width:100%;padding:14px;">परीक्षा सेव करें</button>
                     </div>
                 </div>
             </div>
@@ -824,7 +831,7 @@
                     </div>
 
                     <div class="form-group full-width">
-                        <button onclick="addQuestionToExam()" class="glow-btn" style="width:100%;padding:14px;">प्रश्न सेव एवं पब्लिश करें</button>
+                        <button id="addQuestionBtn" onclick="addQuestionToExam()" class="glow-btn" style="width:100%;padding:14px;">प्रश्न सेव एवं पब्लिश करें</button>
                     </div>
                 </div>
             </div>
@@ -869,7 +876,7 @@
                         <select id="resExamSelect"></select>
                     </div>
                     <div class="form-group">
-                        <button onclick="publishExamResultsNow()" class="glow-btn btn-success">🏆 रिज़ल्ट जनरेट और पब्लिश करें</button>
+                        <button id="publishResultBtn" onclick="publishExamResultsNow()" class="glow-btn btn-success">🏆 रिज़ल्ट जनरेट और पब्लिश करें</button>
                     </div>
                 </div>
             </div>
@@ -997,14 +1004,15 @@
             getFirestore, collection, doc, addDoc, setDoc, getDoc, getDocs, updateDoc, deleteDoc, serverTimestamp, Timestamp, query, where 
         } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
-        // अपना Firebase Project Config यहाँ पेस्ट करें (Student Website वाला ही प्रोजेक्ट)
+        // आपका लाइव Firebase Project Config (EXAMORA)
         const firebaseConfig = {
-            apiKey: "YOUR_API_KEY",
-            authDomain: "YOUR_PROJECT_ID.firebaseapp.com",
-            projectId: "YOUR_PROJECT_ID",
-            storageBucket: "YOUR_PROJECT_ID.appspot.com",
-            messagingSenderId: "YOUR_MESSAGING_SENDER_ID",
-            appId: "YOUR_APP_ID"
+            apiKey: "AIzaSyCJsjRwpawsibpZwmGWT-MaVwCnzVtIdsU",
+            authDomain: "examora-60898.firebaseapp.com",
+            projectId: "examora-60898",
+            storageBucket: "examora-60898.firebasestorage.app",
+            messagingSenderId: "1023166635260",
+            appId: "1:1023166635260:web:dde8de7551e70bb26c0b79",
+            measurementId: "G-5FTTRMLF73"
         };
 
         // अधिकृत एडमिन ईमेल (सुरक्षा के लिए)
@@ -1054,13 +1062,18 @@
 
         // सभी एडमिन डेटा लोड करना
         window.loadAllAdminData = async function() {
-            await Promise.all([
-                loadAcademicsDropdowns(),
-                loadStudentsList(),
-                loadExamsList(),
-                loadResultsList()
-            ]);
-            showToast("सारा एडमिन डेटा अपडेट हो गया!");
+            try {
+                await Promise.all([
+                    loadAcademicsDropdowns(),
+                    loadStudentsList(),
+                    loadExamsList(),
+                    loadResultsList()
+                ]);
+                showToast("सारा एडमिन डेटा अपडेट हो गया!");
+            } catch (err) {
+                console.error(err);
+                showToast("डेटा लोड करने में त्रुटि: " + err.message, true);
+            }
         };
 
         // 1. स्कूल, कक्षा और विषय जोड़ना व लोड करना
@@ -1100,7 +1113,7 @@
 
             const schoolSel = document.getElementById('examSchoolSelect');
             const notifSchoolSel = document.getElementById('notifSchoolSelect');
-            schoolSel.innerHTML = "";
+            schoolSel.innerHTML = schoolsSnap.empty ? `<option value="">-- पहले स्कूल जोड़ें --</option>` : "";
             notifSchoolSel.innerHTML = `<option value="ALL">सभी स्कूल</option>`;
             schoolsSnap.forEach(d => {
                 const opt = `<option value="${d.id}" data-name="${d.data().name}">${d.data().name}</option>`;
@@ -1109,13 +1122,13 @@
             });
 
             const classSel = document.getElementById('examClassSelect');
-            classSel.innerHTML = "";
+            classSel.innerHTML = classesSnap.empty ? `<option value="">-- पहले कक्षा जोड़ें --</option>` : "";
             classesSnap.forEach(d => {
                 classSel.innerHTML += `<option value="${d.id}" data-name="${d.data().name}">${d.data().name}</option>`;
             });
 
             const subSel = document.getElementById('examSubjectSelect');
-            subSel.innerHTML = "";
+            subSel.innerHTML = subjectsSnap.empty ? `<option value="">-- पहले विषय जोड़ें --</option>` : "";
             subjectsSnap.forEach(d => {
                 subSel.innerHTML += `<option value="${d.id}" data-name="${d.data().name}">${d.data().name}</option>`;
             });
@@ -1127,13 +1140,20 @@
             const tbody = document.getElementById('studentsTableBody');
             tbody.innerHTML = "";
 
+            if (snap.empty) {
+                tbody.innerHTML = `<tr><td colspan="7" style="text-align:center;color:var(--text-muted);">अभी तक कोई छात्र पंजीकृत नहीं है।</td></tr>`;
+                document.getElementById('statTotalStudents').textContent = 0;
+                document.getElementById('statPendingStudents').textContent = 0;
+                return;
+            }
+
             let total = 0, pending = 0;
             snap.forEach(docSnap => {
                 total++;
                 const s = docSnap.data();
-                if (s.status === "pending") pending++;
+                if ((s.status || 'pending') === "pending") pending++;
 
-                const badgeClass = s.status === "approved" ? "badge-approved" : (s.status === "pending" ? "badge-pending" : "badge-cancelled");
+                const badgeClass = s.status === "approved" ? "badge-approved" : (s.status === "rejected" ? "badge-cancelled" : "badge-pending");
                 tbody.innerHTML += `
                     <tr>
                         <td><strong>${s.fullName || '-'}</strong></td>
@@ -1142,7 +1162,7 @@
                         <td>${s.rollNumber || '-'}</td>
                         <td>${s.email || '-'}</td>
                         <td><span class="badge ${badgeClass}">${(s.status || 'pending').toUpperCase()}</span></td>
-                        <td>
+                        <td style="white-space:nowrap;">
                             <button onclick="updateStudentStatus('${docSnap.id}', 'approved')" class="glow-btn btn-success btn-sm">Approve</button>
                             <button onclick="updateStudentStatus('${docSnap.id}', 'rejected')" class="glow-btn btn-danger btn-sm">Reject</button>
                         </td>
@@ -1169,6 +1189,7 @@
 
         // 3. परीक्षा बनाएँ एवं पब्लिश करें
         window.createExam = async function() {
+            const btn = document.getElementById('createExamBtn');
             const title = document.getElementById('examTitle').value.trim();
             const schoolSel = document.getElementById('examSchoolSelect');
             const classSel = document.getElementById('examClassSelect');
@@ -1179,35 +1200,44 @@
             const endVal = document.getElementById('examEndTime').value;
             const status = document.getElementById('examInitialStatus').value;
 
-            if (!title || !startVal || !endVal) {
-                return showToast("कृपया परीक्षा का नाम और समय भरें!", true);
+            if (!title || !startVal || !endVal || !schoolSel.value || !classSel.value || !subSel.value) {
+                return showToast("कृपया परीक्षा का नाम, स्कूल, कक्षा, विषय और समय भरें!", true);
             }
 
             const startDate = new Date(startVal);
             const endDate = new Date(endVal);
-            // परीक्षा समाप्त होने के 30 मिनट बाद का रिज़ल्ट रिलीज टाइम
-            const releaseDate = new Date(endDate.getTime() + 30 * 60000);
+            if (endDate <= startDate) {
+                return showToast("समाप्त होने का समय शुरू होने के समय के बाद का होना चाहिए!", true);
+            }
 
-            await addDoc(collection(db, "examinations"), {
-                title,
-                schoolId: schoolSel.value,
-                schoolName: schoolSel.options[schoolSel.selectedIndex]?.text || "",
-                classId: classSel.value,
-                className: classSel.options[classSel.selectedIndex]?.text || "",
-                subjectId: subSel.value,
-                subjectName: subSel.options[subSel.selectedIndex]?.text || "",
-                durationMinutes: duration,
-                totalMarks: totalMarks,
-                startTime: Timestamp.fromDate(startDate),
-                endTime: Timestamp.fromDate(endDate),
-                resultReleaseTime: Timestamp.fromDate(releaseDate),
-                status: status,
-                createdAt: serverTimestamp()
-            });
+            btn.disabled = true;
+            try {
+                // परीक्षा समाप्त होने के 30 मिनट बाद का रिज़ल्ट रिलीज टाइम
+                const releaseDate = new Date(endDate.getTime() + 30 * 60000);
 
-            document.getElementById('examTitle').value = "";
-            showToast("नई परीक्षा सफलतापूर्वक बन गई!");
-            loadExamsList();
+                await addDoc(collection(db, "examinations"), {
+                    title,
+                    schoolId: schoolSel.value,
+                    schoolName: schoolSel.options[schoolSel.selectedIndex]?.text || "",
+                    classId: classSel.value,
+                    className: classSel.options[classSel.selectedIndex]?.text || "",
+                    subjectId: subSel.value,
+                    subjectName: subSel.options[subSel.selectedIndex]?.text || "",
+                    durationMinutes: duration,
+                    totalMarks: totalMarks,
+                    startTime: Timestamp.fromDate(startDate),
+                    endTime: Timestamp.fromDate(endDate),
+                    resultReleaseTime: Timestamp.fromDate(releaseDate),
+                    status: status,
+                    createdAt: serverTimestamp()
+                });
+
+                document.getElementById('examTitle').value = "";
+                showToast("नई परीक्षा सफलतापूर्वक बन गई!");
+                loadExamsList();
+            } finally {
+                btn.disabled = false;
+            }
         };
 
         async function loadExamsList() {
@@ -1219,6 +1249,12 @@
             tbody.innerHTML = "";
             qExamSel.innerHTML = `<option value="">-- परीक्षा चुनें --</option>`;
             resExamSel.innerHTML = `<option value="">-- परीक्षा चुनें --</option>`;
+
+            if (snap.empty) {
+                tbody.innerHTML = `<tr><td colspan="6" style="text-align:center;color:var(--text-muted);">अभी तक कोई परीक्षा नहीं बनाई गई है।</td></tr>`;
+                document.getElementById('statTotalExams').textContent = 0;
+                return;
+            }
 
             let count = 0;
             snap.forEach(docSnap => {
@@ -1237,7 +1273,7 @@
                         <td>${ex.subjectName}</td>
                         <td>${ex.durationMinutes} मिनट</td>
                         <td><span class="badge ${badgeCls}">${ex.status.toUpperCase()}</span></td>
-                        <td>
+                        <td style="white-space:nowrap;">
                             <button onclick="changeExamStatus('${docSnap.id}', 'published')" class="glow-btn btn-success btn-sm">Publish / Live</button>
                             <button onclick="changeExamStatus('${docSnap.id}', 'draft')" class="glow-btn btn-warning btn-sm">Unpublish</button>
                             <button onclick="changeExamStatus('${docSnap.id}', 'cancelled')" class="glow-btn btn-danger btn-sm">Cancel</button>
@@ -1256,6 +1292,7 @@
 
         // 4. प्रश्न जोड़ना (Question Builder - Secure Split Architecture)
         window.addQuestionToExam = async function() {
+            const btn = document.getElementById('addQuestionBtn');
             const examId = document.getElementById('qExamSelect').value;
             const qType = document.getElementById('qTypeSelect').value;
             const marks = Number(document.getElementById('qMarks').value);
@@ -1274,33 +1311,41 @@
                     C: document.getElementById('optC').value.trim(),
                     D: document.getElementById('optD').value.trim()
                 };
+                if (!options.A || !options.B || !options.C || !options.D) {
+                    return showToast("कृपया चारों विकल्प (A, B, C, D) भरें!", true);
+                }
             } else {
                 options = { True: "True (सही)", False: "False (गलत)" };
             }
 
-            // 1. पब्लिक प्रश्न (बिना सही उत्तर के - ताकि परीक्षा के समय छात्र चीटिंग न कर सकें)
-            const pubRef = await addDoc(collection(db, "examinations", examId, "questions_public"), {
-                questionText: qText,
-                type: qType,
-                options: options,
-                marks: marks,
-                createdAt: serverTimestamp()
-            });
+            btn.disabled = true;
+            try {
+                // 1. पब्लिक प्रश्न (बिना सही उत्तर के - ताकि परीक्षा के समय छात्र चीटिंग न कर सकें)
+                const pubRef = await addDoc(collection(db, "examinations", examId, "questions_public"), {
+                    questionText: qText,
+                    type: qType,
+                    options: options,
+                    marks: marks,
+                    createdAt: serverTimestamp()
+                });
 
-            // 2. सुरक्षित उत्तर कुंजी (Answer Key - केवल रिज़ल्ट पब्लिश होने पर खुलेगी)
-            await setDoc(doc(db, "examinations", examId, "questions_keys", pubRef.id), {
-                correctOption: correctOption,
-                marks: marks
-            });
+                // 2. सुरक्षित उत्तर कुंजी (Answer Key - केवल रिज़ल्ट पब्लिश होने पर खुलेगी)
+                await setDoc(doc(db, "examinations", examId, "questions_keys", pubRef.id), {
+                    correctOption: correctOption,
+                    marks: marks
+                });
 
-            document.getElementById('qText').value = "";
-            document.getElementById('optA').value = "";
-            document.getElementById('optB').value = "";
-            document.getElementById('optC').value = "";
-            document.getElementById('optD').value = "";
+                document.getElementById('qText').value = "";
+                document.getElementById('optA').value = "";
+                document.getElementById('optB').value = "";
+                document.getElementById('optC').value = "";
+                document.getElementById('optD').value = "";
 
-            showToast("प्रश्न और सही उत्तर सुरक्षित रूप से पब्लिश हो गए!");
-            loadQuestionsForExam();
+                showToast("प्रश्न और सही उत्तर सुरक्षित रूप से पब्लिश हो गए!");
+                loadQuestionsForExam();
+            } finally {
+                btn.disabled = false;
+            }
         };
 
         window.loadQuestionsForExam = async function() {
@@ -1315,6 +1360,11 @@
                 getDocs(collection(db, "examinations", examId, "questions_public")),
                 getDocs(collection(db, "examinations", examId, "questions_keys"))
             ]);
+
+            if (pubSnap.empty) {
+                tbody.innerHTML = `<tr><td colspan="6" style="text-align:center;color:var(--text-muted);">इस परीक्षा में अभी कोई प्रश्न नहीं जोड़ा गया है।</td></tr>`;
+                return;
+            }
 
             const keysMap = {};
             keySnap.forEach(k => keysMap[k.id] = k.data().correctOption);
@@ -1345,87 +1395,100 @@
 
         // 5. रिज़ल्ट जनरेट और पब्लिश करना
         window.publishExamResultsNow = async function() {
+            const btn = document.getElementById('publishResultBtn');
             const examId = document.getElementById('resExamSelect').value;
             if (!examId) return showToast("कृपया पहले कोई परीक्षा चुनें!", true);
 
-            const examSnap = await getDoc(doc(db, "examinations", examId));
-            if (!examSnap.exists()) return;
-            const examData = examSnap.data();
+            btn.disabled = true;
+            try {
+                const examSnap = await getDoc(doc(db, "examinations", examId));
+                if (!examSnap.exists()) return;
+                const examData = examSnap.data();
 
-            // सही उत्तर लोड करें
-            const keysSnap = await getDocs(collection(db, "examinations", examId, "questions_keys"));
-            const answerKeys = {};
-            let totalPossibleMarks = 0;
-            keysSnap.forEach(k => {
-                answerKeys[k.id] = k.data();
-                totalPossibleMarks += Number(k.data().marks || 1);
-            });
-
-            // इस परीक्षा के सभी Attempts लाएँ
-            const attemptsQ = query(collection(db, "exam_attempts"), where("examId", "==", examId));
-            const attemptsSnap = await getDocs(attemptsQ);
-
-            if (attemptsSnap.empty) {
-                return showToast("इस परीक्षा के लिए अभी तक किसी छात्र ने उत्तर सबमिट नहीं किया है।", true);
-            }
-
-            let generatedCount = 0;
-            for (const attDoc of attemptsSnap.docs) {
-                const att = attDoc.data();
-                const userAnswers = att.answers || {};
-                let obtained = 0, correct = 0, incorrect = 0, unanswered = 0;
-
-                Object.keys(answerKeys).forEach(qId => {
-                    const studentAns = userAnswers[qId];
-                    if (!studentAns) {
-                        unanswered++;
-                    } else if (studentAns === answerKeys[qId].correctOption) {
-                        correct++;
-                        obtained += Number(answerKeys[qId].marks || 1);
-                    } else {
-                        incorrect++;
-                    }
+                // सही उत्तर लोड करें
+                const keysSnap = await getDocs(collection(db, "examinations", examId, "questions_keys"));
+                const answerKeys = {};
+                let totalPossibleMarks = 0;
+                keysSnap.forEach(k => {
+                    answerKeys[k.id] = k.data();
+                    totalPossibleMarks += Number(k.data().marks || 1);
                 });
 
-                const percentage = totalPossibleMarks > 0 ? Math.round((obtained / totalPossibleMarks) * 100) : 0;
+                // इस परीक्षा के सभी Attempts लाएँ
+                const attemptsQ = query(collection(db, "exam_attempts"), where("examId", "==", examId));
+                const attemptsSnap = await getDocs(attemptsQ);
 
-                await setDoc(doc(db, "results", `${examId}_${att.uid}`), {
-                    uid: att.uid,
-                    studentName: att.studentName || "छात्र",
-                    schoolId: examData.schoolId,
-                    schoolName: examData.schoolName,
-                    classId: examData.classId,
-                    className: examData.className,
-                    subjectName: examData.subjectName,
-                    examId: examId,
-                    examTitle: examData.title,
-                    totalQuestions: Object.keys(answerKeys).length,
-                    correctAnswers: correct,
-                    incorrectAnswers: incorrect,
-                    unansweredQuestions: unanswered,
-                    totalMarks: totalPossibleMarks,
-                    obtainedMarks: obtained,
-                    percentage: percentage,
-                    passed: percentage >= 33,
-                    resultReleaseTime: Timestamp.now(), // तुरंत पब्लिश
-                    publishedAt: serverTimestamp()
+                if (attemptsSnap.empty) {
+                    return showToast("इस परीक्षा के लिए अभी तक किसी छात्र ने उत्तर सबमिट नहीं किया है।", true);
+                }
+
+                let generatedCount = 0;
+                for (const attDoc of attemptsSnap.docs) {
+                    const att = attDoc.data();
+                    const userAnswers = att.answers || {};
+                    let obtained = 0, correct = 0, incorrect = 0, unanswered = 0;
+
+                    Object.keys(answerKeys).forEach(qId => {
+                        const studentAns = userAnswers[qId];
+                        if (!studentAns) {
+                            unanswered++;
+                        } else if (studentAns === answerKeys[qId].correctOption) {
+                            correct++;
+                            obtained += Number(answerKeys[qId].marks || 1);
+                        } else {
+                            incorrect++;
+                        }
+                    });
+
+                    const percentage = totalPossibleMarks > 0 ? Math.round((obtained / totalPossibleMarks) * 100) : 0;
+
+                    await setDoc(doc(db, "results", `${examId}_${att.uid}`), {
+                        uid: att.uid,
+                        studentName: att.studentName || "छात्र",
+                        schoolId: examData.schoolId,
+                        schoolName: examData.schoolName,
+                        classId: examData.classId,
+                        className: examData.className,
+                        subjectName: examData.subjectName,
+                        examId: examId,
+                        examTitle: examData.title,
+                        totalQuestions: Object.keys(answerKeys).length,
+                        correctAnswers: correct,
+                        incorrectAnswers: incorrect,
+                        unansweredQuestions: unanswered,
+                        totalMarks: totalPossibleMarks,
+                        obtainedMarks: obtained,
+                        percentage: percentage,
+                        passed: percentage >= 33,
+                        resultReleaseTime: Timestamp.now(), // तुरंत पब्लिश
+                        publishedAt: serverTimestamp()
+                    });
+                    generatedCount++;
+                }
+
+                // परीक्षा का रिज़ल्ट रिलीज टाइम भी अभी का अपडेट कर दें
+                await updateDoc(doc(db, "examinations", examId), {
+                    resultReleaseTime: Timestamp.now()
                 });
-                generatedCount++;
+
+                showToast(`${generatedCount} छात्रों का रिज़ल्ट जनरेट और पब्लिश हो गया!`);
+                loadResultsList();
+            } finally {
+                btn.disabled = false;
             }
-
-            // परीक्षा का रिज़ल्ट रिलीज टाइम भी अभी का अपडेट कर दें
-            await updateDoc(doc(db, "examinations", examId), {
-                resultReleaseTime: Timestamp.now()
-            });
-
-            showToast(`${generatedCount} छात्रों का रिज़ल्ट जनरेट और पब्लिश हो गया!`);
-            loadResultsList();
         };
 
         async function loadResultsList() {
             const snap = await getDocs(collection(db, "results"));
             const tbody = document.getElementById('resultsTableBody');
             tbody.innerHTML = "";
+
+            if (snap.empty) {
+                tbody.innerHTML = `<tr><td colspan="5" style="text-align:center;color:var(--text-muted);">अभी तक कोई रिज़ल्ट प्रकाशित नहीं हुआ है।</td></tr>`;
+                document.getElementById('statPublishedResults').textContent = 0;
+                return;
+            }
+
             let count = 0;
             snap.forEach(rDoc => {
                 count++;
