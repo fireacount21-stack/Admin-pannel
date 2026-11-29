@@ -4,7 +4,6 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>EXAMORA — Student Portal</title>
-  <base href="/Examora/" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
@@ -38,17 +37,6 @@
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
-  <script>
-    // GitHub Pages SPA path recovery preserving /Examora/
-    (function (l) {
-      if (l.search[1] === '/') {
-        var decoded = l.search.slice(1).split('&').map(function (s) {
-          return s.replace(/~and~/g, '&');
-        }).join('?');
-        window.history.replaceState(null, null, l.pathname.slice(0, -1) + decoded + l.hash);
-      }
-    }(window.location));
-  </script>
   <style>
     body { font-family: 'Inter', sans-serif; overflow-x: hidden; }
     .sidebar-scroll::-webkit-scrollbar { width: 5px; }
@@ -57,6 +45,17 @@
     .card-hover:hover { transform: translateY(-2px); }
     @keyframes pulseDot { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
     .live-dot { animation: pulseDot 1.6s infinite; }
+    @keyframes glowPulse {
+      0%, 100% {
+        text-shadow: 0 0 12px rgba(96, 165, 250, 0.65), 0 0 26px rgba(37, 99, 235, 0.45);
+      }
+      50% {
+        text-shadow: 0 0 18px rgba(147, 197, 253, 0.95), 0 0 38px rgba(59, 130, 246, 0.75);
+      }
+    }
+    .glow-name {
+      animation: glowPulse 2.4s ease-in-out infinite;
+    }
   </style>
 </head>
 <body class="bg-[#F4F7FC] text-[#1E293B] dark:bg-[#0B1221] dark:text-slate-100 antialiased selection:bg-[#2563EB] selection:text-white">
@@ -69,7 +68,7 @@
     <div class="bg-white dark:bg-[#101B32] border border-[#E2E8F0] dark:border-slate-800 rounded-2xl shadow-2xl max-w-2xl w-full overflow-hidden">
       <div class="flex items-center justify-between px-6 py-4 border-b border-[#E2E8F0] dark:border-slate-800">
         <h3 id="modal-title" class="text-base font-bold">Dialog</h3>
-        <button onclick="closeModal()" class="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-[#64748B]">
+        <button type="button" onclick="closeModal()" class="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-[#64748B]">
           <i data-lucide="x" class="w-5 h-5"></i>
         </button>
       </div>
@@ -79,7 +78,7 @@
   </div>
 
   <!-- ===================================================================== -->
-  <!-- VIEW 1: STUDENT AUTHENTICATION (/student/login, /register, /forgot)   -->
+  <!-- VIEW 1: STUDENT AUTHENTICATION                                        -->
   <!-- ===================================================================== -->
   <section id="auth-screen" class="min-h-screen flex items-center justify-center p-4 bg-gradient-to-br from-[#101B32] via-[#152442] to-[#0B1221]">
     <div class="max-w-md w-full bg-white dark:bg-[#101B32] border border-[#E2E8F0] dark:border-slate-800 rounded-2xl shadow-2xl p-6 sm:p-8">
@@ -96,13 +95,17 @@
           </svg>
         </div>
         <h1 class="text-2xl font-extrabold tracking-tight">EXAMORA</h1>
-        <p class="text-xs font-medium text-[#64748B] mt-1">Student Examination & Learning Portal</p>
+        <p class="text-xs font-medium text-[#64748B] mt-1">Student Examination &amp; Learning Portal</p>
+        <div id="firebase-init-status" class="mt-2 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-blue-50 text-[#2563EB] dark:bg-blue-950/50">
+          <span class="w-2 h-2 rounded-full bg-[#2563EB]"></span>
+          <span>Connecting Firebase (examora-15120)...</span>
+        </div>
       </div>
 
       <!-- Auth Tabs -->
       <div class="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#F4F7FC] dark:bg-slate-900 mb-5 text-xs font-bold">
-        <button id="tab-login" onclick="switchAuthMode('login')" class="py-2 rounded-lg bg-white dark:bg-[#101B32] text-[#2563EB] shadow-sm transition">Student Login</button>
-        <button id="tab-register" onclick="switchAuthMode('register')" class="py-2 rounded-lg text-[#64748B] hover:text-[#1E293B] dark:hover:text-white transition">New Registration</button>
+        <button type="button" id="tab-login" onclick="switchAuthMode('login')" class="py-2 rounded-lg bg-white dark:bg-[#101B32] text-[#2563EB] shadow-sm transition">Student Login</button>
+        <button type="button" id="tab-register" onclick="switchAuthMode('register')" class="py-2 rounded-lg text-[#64748B] hover:text-[#1E293B] dark:hover:text-white transition">New Registration</button>
       </div>
 
       <!-- Error / Status Box -->
@@ -121,18 +124,25 @@
           </div>
           <input id="login-password" type="password" required placeholder="••••••••" class="w-full mt-1 px-3.5 py-2.5 rounded-xl bg-[#F4F7FC] dark:bg-slate-900 border border-[#E2E8F0] dark:border-slate-700 focus:outline-none focus:border-[#2563EB]" />
         </div>
-        <button id="login-submit-btn" type="submit" class="w-full py-3 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white font-bold text-sm shadow-lg shadow-blue-600/25 transition">
+        <button id="login-submit-btn" type="submit" class="w-full py-3 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white font-bold text-sm shadow-lg shadow-blue-600/25 transition cursor-pointer">
           Sign In to Student Portal
         </button>
-        <div id="google-student-wrap" class="pt-1">
-          <button type="button" onclick="handleStudentGoogleLogin()" class="w-full py-2.5 rounded-xl border border-[#E2E8F0] dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 font-semibold flex items-center justify-center gap-2 transition">
-            <svg class="w-4 h-4" viewBox="0 0 24 24">
+
+        <div class="relative flex py-1 items-center">
+          <div class="flex-grow border-t border-[#E2E8F0] dark:border-slate-800"></div>
+          <span class="flex-shrink mx-3 text-[11px] text-[#64748B]">OR</span>
+          <div class="flex-grow border-t border-[#E2E8F0] dark:border-slate-800"></div>
+        </div>
+
+        <div id="google-student-wrap">
+          <button id="google-signin-btn" type="button" onclick="handleStudentGoogleLogin()" class="w-full py-3 rounded-xl border border-[#E2E8F0] dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 font-bold text-xs flex items-center justify-center gap-2.5 transition cursor-pointer shadow-sm">
+            <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24">
               <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"/>
               <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"/>
               <path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"/>
               <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"/>
             </svg>
-            Continue with Google
+            <span id="google-btn-text">Continue with Google</span>
           </button>
         </div>
       </form>
@@ -175,9 +185,9 @@
         </div>
         <label class="flex items-center gap-2 pt-1 cursor-pointer">
           <input id="reg-terms" type="checkbox" required />
-          <span>I accept the EXAMORA Academic Integrity & Terms of Use.</span>
+          <span>I accept the EXAMORA Academic Integrity &amp; Terms of Use.</span>
         </label>
-        <button id="reg-submit-btn" type="submit" class="w-full py-3 rounded-xl bg-[#16A36A] hover:bg-emerald-700 text-white font-bold text-sm shadow-lg shadow-emerald-600/25 transition">
+        <button id="reg-submit-btn" type="submit" class="w-full py-3 rounded-xl bg-[#16A36A] hover:bg-emerald-700 text-white font-bold text-sm shadow-lg shadow-emerald-600/25 transition cursor-pointer">
           Create Student Account
         </button>
       </form>
@@ -189,8 +199,8 @@
           <label class="font-bold">Email Address *</label>
           <input id="forgot-email" type="email" required class="w-full mt-1 px-3.5 py-2.5 rounded-xl bg-[#F4F7FC] dark:bg-slate-900 border border-[#E2E8F0] dark:border-slate-700" />
         </div>
-        <button type="submit" class="w-full py-2.5 rounded-xl bg-[#2563EB] text-white font-bold">Send Reset Link</button>
-        <button type="button" onclick="switchAuthMode('login')" class="w-full py-2 text-[#64748B] font-semibold">← Back to Login</button>
+        <button type="submit" class="w-full py-2.5 rounded-xl bg-[#2563EB] text-white font-bold cursor-pointer">Send Reset Link</button>
+        <button type="button" onclick="switchAuthMode('login')" class="w-full py-2 text-[#64748B] font-semibold cursor-pointer">← Back to Login</button>
       </form>
     </div>
   </section>
@@ -208,8 +218,8 @@
         Your student registration has been received. Please wait for the EXAMORA Super Admin to approve your account before accessing exams and materials.
       </p>
       <div class="pt-2 flex justify-center gap-3">
-        <button onclick="refreshStudentGate()" class="px-4 py-2 rounded-xl bg-[#2563EB] text-white text-xs font-bold">Check Status Again</button>
-        <button onclick="handleStudentLogout()" class="px-4 py-2 rounded-xl border border-[#E2E8F0] dark:border-slate-700 text-xs font-semibold">Logout</button>
+        <button type="button" onclick="refreshStudentGate()" class="px-4 py-2 rounded-xl bg-[#2563EB] text-white text-xs font-bold cursor-pointer">Check Status Again</button>
+        <button type="button" onclick="handleStudentLogout()" class="px-4 py-2 rounded-xl border border-[#E2E8F0] dark:border-slate-700 text-xs font-semibold cursor-pointer">Logout</button>
       </div>
     </div>
   </section>
@@ -218,7 +228,6 @@
   <!-- VIEW 3: AUTHORIZED STUDENT SHELL                                      -->
   <!-- ===================================================================== -->
   <div id="student-shell" class="hidden min-h-screen flex">
-    <!-- Mobile Backdrop -->
     <div id="mobile-backdrop" onclick="toggleMobileSidebar(false)" class="fixed inset-0 bg-slate-950/60 z-40 hidden lg:hidden"></div>
 
     <!-- SIDEBAR (#101B32) -->
@@ -237,10 +246,10 @@
             <div class="text-[11px] text-slate-400 mt-1">Student Portal</div>
           </div>
         </div>
-        <button onclick="toggleSidebarCollapse()" class="hidden lg:flex p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800">
+        <button type="button" onclick="toggleSidebarCollapse()" class="hidden lg:flex p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800">
           <i data-lucide="panel-left-close" class="w-4 h-4"></i>
         </button>
-        <button onclick="toggleMobileSidebar(false)" class="lg:hidden p-1.5 rounded-lg text-slate-400 hover:text-white">
+        <button type="button" onclick="toggleMobileSidebar(false)" class="lg:hidden p-1.5 rounded-lg text-slate-400 hover:text-white">
           <i data-lucide="x" class="w-5 h-5"></i>
         </button>
       </div>
@@ -248,7 +257,7 @@
       <nav id="student-nav" class="flex-1 overflow-y-auto sidebar-scroll px-3 py-4 space-y-1 text-[13px] font-medium"></nav>
 
       <div class="p-3 border-t border-slate-800 shrink-0">
-        <button onclick="handleStudentLogout()" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-red-400 hover:bg-red-950/50 text-xs font-bold transition">
+        <button type="button" onclick="handleStudentLogout()" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-red-400 hover:bg-red-950/50 text-xs font-bold transition cursor-pointer">
           <i data-lucide="log-out" class="w-4 h-4 shrink-0"></i>
           <span class="sidebar-label">Logout</span>
         </button>
@@ -257,23 +266,24 @@
 
     <!-- MAIN CONTENT -->
     <div class="flex-1 flex flex-col min-w-0">
-      <!-- TOP HEADER -->
       <header id="student-topbar" class="sticky top-0 z-30 h-16 bg-white/95 dark:bg-[#101B32]/95 backdrop-blur border-b border-[#E2E8F0] dark:border-slate-800 px-4 lg:px-6 flex items-center justify-between gap-3">
         <div class="flex items-center gap-3 min-w-0">
-          <button onclick="toggleMobileSidebar(true)" class="lg:hidden p-2 rounded-xl border border-[#E2E8F0] dark:border-slate-700">
+          <button type="button" onclick="toggleMobileSidebar(true)" class="lg:hidden p-2 rounded-xl border border-[#E2E8F0] dark:border-slate-700">
             <i data-lucide="menu" class="w-5 h-5"></i>
           </button>
-          <div class="truncate">
-            <span class="text-xs text-[#64748B] hidden sm:inline">EXAMORA / </span>
-            <span id="top-breadcrumb" class="font-bold text-sm">Dashboard</span>
+          <div class="truncate flex items-center gap-1.5">
+            <span class="font-extrabold text-sm text-[#1E293B] dark:text-white">Hi,</span>
+            <span id="top-greeting-name" class="font-extrabold text-sm sm:text-base text-[#2563EB] dark:text-blue-400 glow-name">Student</span>
+            <span class="text-xs text-[#64748B] hidden sm:inline">•</span>
+            <span id="top-breadcrumb" class="font-bold text-sm hidden sm:inline">Dashboard</span>
           </div>
         </div>
 
         <div class="flex items-center gap-2.5">
-          <button onclick="toggleTheme()" title="Switch Theme" class="p-2 rounded-xl border border-[#E2E8F0] dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-[#64748B]">
+          <button type="button" onclick="toggleTheme()" title="Switch Theme" class="p-2 rounded-xl border border-[#E2E8F0] dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-[#64748B] cursor-pointer">
             <i data-lucide="sun-moon" class="w-4 h-4"></i>
           </button>
-          <button onclick="navigateStudent('notifications')" class="relative p-2 rounded-xl border border-[#E2E8F0] dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-[#64748B]">
+          <button type="button" onclick="navigateStudent('notifications')" class="relative p-2 rounded-xl border border-[#E2E8F0] dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-[#64748B] cursor-pointer">
             <i data-lucide="bell" class="w-4 h-4"></i>
             <span id="unread-notif-count" class="absolute -top-1 -right-1 px-1.5 rounded-full bg-[#DC4545] text-white text-[10px] font-bold">0</span>
           </button>
@@ -287,7 +297,6 @@
         </div>
       </header>
 
-      <!-- VIEWPORT -->
       <main id="student-viewport" class="flex-1 p-4 lg:p-6 max-w-[1500px] w-full mx-auto space-y-6"></main>
     </div>
   </div>
@@ -303,6 +312,8 @@
       createUserWithEmailAndPassword,
       GoogleAuthProvider,
       signInWithPopup,
+      signInWithRedirect,
+      getRedirectResult,
       sendPasswordResetEmail,
       sendEmailVerification,
       updatePassword,
@@ -318,7 +329,6 @@
       setDoc,
       addDoc,
       updateDoc,
-      deleteDoc,
       query,
       where,
       serverTimestamp,
@@ -331,9 +341,6 @@
       getDownloadURL
     } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-storage.js";
 
-    // =========================================================================
-    // 1. EXACT EXAMORA FIREBASE CONFIGURATION (Shared with Super Admin Panel)
-    // =========================================================================
     const firebaseConfig = {
       apiKey: "AIzaSyBxbvpQKjJ4Pw3X4Y4dpK-r5Nc7EZe3-cQ",
       authDomain: "examora-15120.firebaseapp.com",
@@ -349,9 +356,12 @@
     const db = getFirestore(app);
     const storage = getStorage(app);
 
-    // =========================================================================
-    // 2. CENTRALIZED REAL-TIME STATE (Admin-Controlled Data Sync)
-    // =========================================================================
+    const statusBadgeEl = document.getElementById("firebase-init-status");
+    if (statusBadgeEl) {
+      statusBadgeEl.className = "mt-2 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-[#16A36A] dark:bg-emerald-950/50";
+      statusBadgeEl.innerHTML = '<span class="w-2 h-2 rounded-full bg-[#16A36A]"></span><span>Firebase Connected (examora-15120)</span>';
+    }
+
     const state = {
       user: null,
       profile: null,
@@ -369,17 +379,15 @@
       subjects: [],
       chapters: [],
       topics: [],
-      questions: [],       // Only Published / Approved practice pool
-      exams: [],           // Admin-controlled exams (Draft excluded)
-      attempts: [],        // Current student's attempts
-      results: [],         // Only Admin-published results for this student
-      materials: [],       // Only Published study materials
-      announcements: [],   // Admin announcements
-      notifications: [],   // Student notifications
-      certificates: [],    // Student certificates
-      bookmarks: [],       // Student bookmarks (local + firestore user subcollection)
+      questions: [],
+      exams: [],
+      attempts: [],
+      results: [],
+      materials: [],
+      announcements: [],
+      certificates: [],
+      bookmarks: [],
       readNotifIds: JSON.parse(localStorage.getItem("examora_read_notifs") || "[]"),
-      // Live Exam Session State
       activeExam: null,
       activeAttemptId: null,
       activeQuestions: [],
@@ -391,35 +399,56 @@
       remainingSeconds: 0,
       saveStatus: "Saved",
       lastSubmissionSummary: null,
-      // Practice State
-      practiceFilters: { subject: "", difficulty: "", language: "" },
+      practiceFilters: { subject: "", difficulty: "" },
       practiceIndex: 0,
       practiceSelectedAnswer: null,
       practiceSubmitted: false
     };
 
     const NAV_ITEMS = [
-      { id: "dashboard", label: "Dashboard", path: "/student/dashboard", icon: "layout-dashboard" },
-      { id: "profile", label: "My Profile", path: "/student/profile", icon: "user" },
-      { id: "exams", label: "Exams", path: "/student/exams", icon: "clipboard-list" },
-      { id: "practice", label: "Practice Questions", path: "/student/practice", icon: "brain-circuit" },
-      { id: "subjects", label: "Subjects", path: "/student/subjects", icon: "book-open" },
-      { id: "materials", label: "Study Materials", path: "/student/materials", icon: "folder-open" },
-      { id: "results", label: "My Results", path: "/student/results", icon: "award" },
-      { id: "performance", label: "My Performance", path: "/student/performance", icon: "bar-chart-3" },
-      { id: "bookmarks", label: "Bookmarks", path: "/student/bookmarks", icon: "bookmark" },
-      { id: "notifications", label: "Notifications", path: "/student/notifications", icon: "bell" },
-      { id: "certificates", label: "Certificates", path: "/student/certificates", icon: "badge-check" },
-      { id: "help", label: "Help & Support", path: "/student/help", icon: "life-buoy" },
-      { id: "settings", label: "Settings", path: "/student/settings", icon: "settings" }
+      { id: "dashboard", label: "Dashboard", icon: "layout-dashboard" },
+      { id: "profile", label: "My Profile", icon: "user" },
+      { id: "exams", label: "Exams", icon: "clipboard-list" },
+      { id: "practice", label: "Practice Questions", icon: "brain-circuit" },
+      { id: "subjects", label: "Subjects", icon: "book-open" },
+      { id: "materials", label: "Study Materials", icon: "folder-open" },
+      { id: "results", label: "My Results", icon: "award" },
+      { id: "performance", label: "My Performance", icon: "bar-chart-3" },
+      { id: "bookmarks", label: "Bookmarks", icon: "bookmark" },
+      { id: "notifications", label: "Notifications", icon: "bell" },
+      { id: "certificates", label: "Certificates", icon: "badge-check" },
+      { id: "help", label: "Help & Support", icon: "life-buoy" },
+      { id: "settings", label: "Settings", icon: "settings" }
     ];
 
-    // =========================================================================
-    // 3. AUTHENTICATION & ADMIN-POLICY ENFORCEMENT
-    // =========================================================================
+    // Automatically extract name from Gmail ID (or displayName if set)
+    function getGmailAccountName(firebaseUser, profileData = null) {
+      if (firebaseUser?.displayName && firebaseUser.displayName.trim()) {
+        return firebaseUser.displayName.trim();
+      }
+      const email = firebaseUser?.email || profileData?.email || "";
+      if (email && email.includes("@")) {
+        const localPart = email.split("@")[0].replace(/[._-]+/g, " ").trim();
+        if (localPart) {
+          return localPart.replace(/(^|\s)\S/g, (ch) => ch.toUpperCase());
+        }
+      }
+      if (profileData?.name && profileData.name.trim()) {
+        return profileData.name.trim();
+      }
+      return "Student";
+    }
+
+    function applyGreetingBanner(name) {
+      const topNameEl = document.getElementById("top-greeting-name");
+      if (topNameEl) topNameEl.textContent = name;
+      const sideNameEl = document.getElementById("top-student-name");
+      if (sideNameEl) sideNameEl.textContent = name;
+    }
+
     window.switchAuthMode = (mode) => {
       const alertBox = document.getElementById("auth-alert");
-      alertBox.classList.add("hidden");
+      if (alertBox) alertBox.classList.add("hidden");
       document.getElementById("login-form").classList.toggle("hidden", mode !== "login");
       document.getElementById("register-form").classList.toggle("hidden", mode !== "register");
       document.getElementById("forgot-form").classList.toggle("hidden", mode !== "forgot");
@@ -451,24 +480,48 @@
       const email = document.getElementById("login-email").value.trim().toLowerCase();
       const password = document.getElementById("login-password").value;
       const btn = document.getElementById("login-submit-btn");
+      btn.disabled = true;
       btn.textContent = "Signing in...";
       try {
         await signInWithEmailAndPassword(auth, email, password);
       } catch (err) {
+        btn.disabled = false;
         btn.textContent = "Sign In to Student Portal";
-        showAuthAlert(mapAuthError(err.code));
+        showAuthAlert(mapAuthError(err.code, err.message));
       }
     };
 
     window.handleStudentGoogleLogin = async () => {
+      const gBtn = document.getElementById("google-signin-btn");
+      const gTxt = document.getElementById("google-btn-text");
+      gBtn.disabled = true;
+      gTxt.textContent = "Opening Google Sign-In...";
       try {
         const provider = new GoogleAuthProvider();
         provider.setCustomParameters({ prompt: "select_account" });
         await signInWithPopup(auth, provider);
       } catch (err) {
-        showAuthAlert(mapAuthError(err.code));
+        if (err.code === "auth/popup-blocked" || err.code === "auth/operation-not-supported-in-this-environment") {
+          try {
+            const provider = new GoogleAuthProvider();
+            await signInWithRedirect(auth, provider);
+            return;
+          } catch (redirErr) {
+            gBtn.disabled = false;
+            gTxt.textContent = "Continue with Google";
+            showAuthAlert(mapAuthError(redirErr.code, redirErr.message));
+            return;
+          }
+        }
+        gBtn.disabled = false;
+        gTxt.textContent = "Continue with Google";
+        showAuthAlert(mapAuthError(err.code, err.message));
       }
     };
+
+    getRedirectResult(auth).catch((err) => {
+      if (err?.message) showAuthAlert(mapAuthError(err.code, err.message));
+    });
 
     window.handleStudentRegister = async (e) => {
       e.preventDefault();
@@ -485,12 +538,12 @@
       }
 
       const btn = document.getElementById("reg-submit-btn");
+      btn.disabled = true;
       btn.textContent = "Creating Account...";
       try {
         const cred = await createUserWithEmailAndPassword(auth, email, pass);
         const generatedStudentId = assignedId || "STU-" + Date.now().toString().slice(-6);
 
-        // Save student profile in shared `users` collection matching Admin Panel schema
         await setDoc(doc(db, "users", cred.user.uid), {
           uid: cred.user.uid,
           name,
@@ -501,7 +554,7 @@
           studentId: generatedStudentId,
           rollNumber: "",
           role: "STUDENT",
-          status: "Pending", // Admin approves via Super Admin Panel
+          status: "Pending",
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp()
         });
@@ -509,8 +562,9 @@
         try { await sendEmailVerification(cred.user); } catch {}
         showToast("Registration submitted! Awaiting Admin approval.", "success");
       } catch (err) {
+        btn.disabled = false;
         btn.textContent = "Create Student Account";
-        showAuthAlert(mapAuthError(err.code));
+        showAuthAlert(mapAuthError(err.code, err.message));
       }
     };
 
@@ -521,7 +575,7 @@
         await sendPasswordResetEmail(auth, email);
         showAuthAlert("Password reset link sent to your email.", "success");
       } catch (err) {
-        showAuthAlert(mapAuthError(err.code));
+        showAuthAlert(mapAuthError(err.code, err.message));
       }
     };
 
@@ -531,37 +585,45 @@
       await signOut(auth);
       state.user = null;
       state.profile = null;
+      const gBtn = document.getElementById("google-signin-btn");
+      const gTxt = document.getElementById("google-btn-text");
+      if (gBtn) gBtn.disabled = false;
+      if (gTxt) gTxt.textContent = "Continue with Google";
       showScreen("auth");
       showToast("Logged out safely.", "info");
     };
 
-    function mapAuthError(code) {
+    function mapAuthError(code, fallbackMsg) {
       const map = {
         "auth/invalid-credential": "Invalid email or password.",
-        "auth/user-not-found": "No student account found with this email.",
+        "auth/user-not-found": "No account found with this email.",
         "auth/wrong-password": "Incorrect password.",
         "auth/email-already-in-use": "This email is already registered. Please log in.",
         "auth/weak-password": "Password must be at least 6 characters.",
-        "auth/too-many-requests": "Too many attempts. Try again later."
+        "auth/too-many-requests": "Too many attempts. Try again later.",
+        "auth/popup-closed-by-user": "Google sign-in popup was closed before completing.",
+        "auth/unauthorized-domain": "Domain not authorized in Firebase Console (examora-15120 -> Authentication -> Settings -> Authorized domains)."
       };
-      return map[code] || "Authentication failed. Please verify your details.";
+      return map[code] || fallbackMsg || "Authentication failed. Please verify your details.";
     }
 
-    // Listen to Firebase Auth State
     onAuthStateChanged(auth, async (firebaseUser) => {
       if (!firebaseUser) {
         clearAllListeners();
         showScreen("auth");
         return;
       }
-
       state.user = firebaseUser;
+      // Immediately show Gmail name greeting on login
+      applyGreetingBanner(getGmailAccountName(firebaseUser));
       await loadAndValidateStudentProfile(firebaseUser);
     });
 
     async function loadAndValidateStudentProfile(firebaseUser) {
       try {
-        // 1. Check platform settings first (Maintenance Mode)
+        const gmailName = getGmailAccountName(firebaseUser);
+        applyGreetingBanner(gmailName);
+
         const settingsSnap = await getDoc(doc(db, "settings", "platform"));
         if (settingsSnap.exists()) {
           state.settings = { ...state.settings, ...settingsSnap.data() };
@@ -575,7 +637,6 @@
           return;
         }
 
-        // 2. Locate student profile by UID or Email (in case Admin pre-registered student)
         let profileData = null;
         let profileId = firebaseUser.uid;
         const directSnap = await getDoc(doc(db, "users", firebaseUser.uid));
@@ -589,14 +650,15 @@
             profileId = emailSnap.docs[0].id;
             profileData = emailSnap.docs[0].data();
           } else {
-            // Auto-create Pending profile for Google Sign-In students
             profileData = {
               uid: firebaseUser.uid,
-              name: firebaseUser.displayName || "Student",
+              name: gmailName,
+              fullName: gmailName,
               email: (firebaseUser.email || "").toLowerCase(),
               phone: "",
               className: "",
               studentId: "STU-" + Date.now().toString().slice(-6),
+              rollNumber: "",
               role: "STUDENT",
               status: "Pending",
               createdAt: serverTimestamp()
@@ -605,7 +667,6 @@
           }
         }
 
-        // Prevent Admin accounts from using Student panel or verify role
         if (profileData.role && !["STUDENT", "student"].includes(profileData.role)) {
           showStatusGate(
             "shield-alert",
@@ -618,13 +679,21 @@
         state.profile = profileData;
         state.profileDocId = profileId;
 
-        // 3. Enforce Admin Approval / Suspension Status
+        const displayName = getGmailAccountName(firebaseUser, profileData);
+        applyGreetingBanner(displayName);
+        document.getElementById("top-student-id").textContent = `ID: ${profileData.studentId || profileId.slice(0, 8)}`;
+        if (profileData.photoURL || firebaseUser.photoURL) {
+          document.getElementById("top-student-avatar").src = profileData.photoURL || firebaseUser.photoURL;
+        } else {
+          document.getElementById("top-student-avatar").src = `https://ui-avatars.com/api/?name=${encodeURIComponent(displayName)}&background=2563EB&color=fff`;
+        }
+
         const status = (profileData.status || "Pending").toLowerCase();
         if (status === "suspended" || status === "blocked") {
           showStatusGate(
             "ban",
             "Account Suspended",
-            "Your student account has been suspended by the Administrator. Contact support at " + state.settings.contactEmail
+            `Hi ${displayName}, your student account has been suspended by the Administrator.`
           );
           return;
         }
@@ -632,26 +701,17 @@
           showStatusGate(
             "x-circle",
             "Registration Rejected",
-            "Your student registration was not approved. Please contact your institution administrator."
+            `Hi ${displayName}, your student registration was not approved.`
           );
           return;
         }
         if (status !== "active" && status !== "approved") {
           showStatusGate(
             "clock",
-            "Account Pending Approval",
-            `Welcome, ${profileData.name || firebaseUser.email}! Your account (ID: ${profileData.studentId || "Pending"}) is currently awaiting Super Admin approval.`
+            `Hi, ${displayName}! Account Pending Approval`,
+            `Your account (${firebaseUser.email}) is currently awaiting Super Admin approval.`
           );
           return;
-        }
-
-        // 4. Authorized Active Student -> Boot Real-time Listeners & Dashboard
-        document.getElementById("top-student-name").textContent = profileData.name || firebaseUser.displayName || "Student";
-        document.getElementById("top-student-id").textContent = `ID: ${profileData.studentId || profileId.slice(0, 8)}`;
-        if (profileData.photoURL || firebaseUser.photoURL) {
-          document.getElementById("top-student-avatar").src = profileData.photoURL || firebaseUser.photoURL;
-        } else {
-          document.getElementById("top-student-avatar").src = `https://ui-avatars.com/api/?name=${encodeURIComponent(profileData.name || "Student")}&background=2563EB&color=fff`;
         }
 
         showScreen("shell");
@@ -660,7 +720,8 @@
         renderStudentRoute();
       } catch (err) {
         console.error("Student profile load error:", err);
-        showToast("Error loading student profile: " + err.message, "danger");
+        showAuthAlert("Database connection issue: " + err.message);
+        showScreen("auth");
       }
     }
 
@@ -682,9 +743,6 @@
       showScreen("gate");
     }
 
-    // =========================================================================
-    // 4. REAL-TIME FIRESTORE LISTENERS (Synced with Admin Panel Controls)
-    // =========================================================================
     function clearAllListeners() {
       state.unsubscribers.forEach((unsub) => { try { unsub(); } catch {} });
       state.unsubscribers = [];
@@ -694,7 +752,6 @@
       clearAllListeners();
       const studentClass = (state.profile?.className || "").trim().toLowerCase();
 
-      // 1. Live Student Profile & Settings Listener (Instant suspension / maintenance enforcement)
       if (state.profileDocId) {
         state.unsubscribers.push(
           onSnapshot(doc(db, "users", state.profileDocId), (snap) => {
@@ -722,7 +779,6 @@
         })
       );
 
-      // 2. Exams Listener (Filter out Draft exams; match student's class if specified)
       state.unsubscribers.push(
         onSnapshot(collection(db, "exams"), (snap) => {
           state.exams = snap.docs
@@ -732,27 +788,25 @@
               if (!e.className || !studentClass) return true;
               return e.className.trim().toLowerCase() === studentClass || e.className.trim().toLowerCase() === "all";
             });
-          renderStudentRoute();
+          if (state.route === "dashboard" || state.route === "exams") renderStudentRoute();
         })
       );
 
-      // 3. Questions Listener (Only Published or Approved questions for Practice)
       state.unsubscribers.push(
         onSnapshot(collection(db, "questions"), (snap) => {
           state.questions = snap.docs
             .map((d) => ({ id: d.id, ...d.data() }))
             .filter((q) => ["Published", "Approved"].includes(q.status));
-          if (state.route === "practice" || state.route === "dashboard") renderStudentRoute();
+          if (state.route === "practice") renderStudentRoute();
         })
       );
 
-      // 4. Subjects, Chapters, Topics
       state.unsubscribers.push(
         onSnapshot(collection(db, "subjects"), (snap) => {
           state.subjects = snap.docs
             .map((d) => ({ id: d.id, ...d.data() }))
             .filter((s) => s.status !== "Inactive" && (!s.className || !studentClass || s.className.trim().toLowerCase() === studentClass || s.className.trim().toLowerCase() === "all"));
-          if (state.route === "subjects" || state.route === "dashboard") renderStudentRoute();
+          if (state.route === "subjects") renderStudentRoute();
         })
       );
 
@@ -769,7 +823,6 @@
         })
       );
 
-      // 5. Study Materials (Only Published)
       state.unsubscribers.push(
         onSnapshot(collection(db, "study_materials"), (snap) => {
           state.materials = snap.docs
@@ -779,7 +832,6 @@
         })
       );
 
-      // 6. Student's Exam Attempts
       state.unsubscribers.push(
         onSnapshot(query(collection(db, "exam_attempts"), where("studentUid", "==", state.user.uid)), (snap) => {
           state.attempts = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
@@ -787,7 +839,6 @@
         })
       );
 
-      // 7. Student's Results (STRICT: Only `published == true`)
       state.unsubscribers.push(
         onSnapshot(query(collection(db, "results"), where("studentUid", "==", state.user.uid)), (snap) => {
           state.results = snap.docs
@@ -797,7 +848,6 @@
         })
       );
 
-      // 8. Announcements & Notifications
       state.unsubscribers.push(
         onSnapshot(collection(db, "announcements"), (snap) => {
           state.announcements = snap.docs
@@ -808,10 +858,9 @@
         })
       );
 
-      // 9. Certificates for this student
       state.unsubscribers.push(
         onSnapshot(collection(db, "certificates"), (snap) => {
-          const myName = (state.profile?.name || "").trim().toLowerCase();
+          const myName = getGmailAccountName(state.user, state.profile).toLowerCase();
           const myStuId = (state.profile?.studentId || "").trim().toLowerCase();
           state.certificates = snap.docs
             .map((d) => ({ id: d.id, ...d.data() }))
@@ -826,15 +875,12 @@
       document.getElementById("unread-notif-count").textContent = unread;
     }
 
-    // =========================================================================
-    // 5. NAVIGATION & SIDEBAR
-    // =========================================================================
     function renderStudentSidebar() {
       const nav = document.getElementById("student-nav");
       nav.innerHTML = NAV_ITEMS.map((item) => {
         const active = state.route === item.id;
         return `
-          <button onclick="navigateStudent('${item.id}')" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl transition text-left ${
+          <button type="button" onclick="navigateStudent('${item.id}')" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl transition text-left cursor-pointer ${
             active
               ? "bg-[#2563EB] text-white font-semibold shadow-md shadow-blue-600/25"
               : "text-slate-300 hover:bg-slate-800/80 hover:text-white"
@@ -852,10 +898,6 @@
       state.routeParam = param;
       const found = NAV_ITEMS.find((n) => n.id === routeId);
       document.getElementById("top-breadcrumb").textContent = found ? found.label : routeId.replace("-", " ").toUpperCase();
-      try {
-        const path = found ? `/Examora${found.path}` : `/Examora/student/${routeId}`;
-        window.history.pushState({}, "", path);
-      } catch {}
       renderStudentSidebar();
       renderStudentRoute();
       toggleMobileSidebar(false);
@@ -887,9 +929,6 @@
       renderStudentRoute();
     };
 
-    // =========================================================================
-    // 6. MODULE ROUTER
-    // =========================================================================
     function renderStudentRoute() {
       const vp = document.getElementById("student-viewport");
       switch (state.route) {
@@ -918,11 +957,9 @@
       }
     }
 
-    // -------------------------------------------------------------------------
-    // MODULE 1: STUDENT DASHBOARD (10 Real Stat Cards + Sections A-G)
-    // -------------------------------------------------------------------------
     function renderStudentDashboard(vp) {
       const p = state.profile || {};
+      const displayName = getGmailAccountName(state.user, p);
       const upcoming = state.exams.filter((e) => e.status === "Scheduled");
       const ongoing = state.exams.filter((e) => e.status === "Published" || e.status === "Ongoing");
       const completed = state.exams.filter((e) => e.status === "Completed");
@@ -945,29 +982,29 @@
       ];
 
       vp.innerHTML = `
-        <!-- Welcome Hero -->
-        <div class="bg-gradient-to-r from-[#101B32] to-[#1E3A8A] text-white rounded-2xl p-6 shadow-lg flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+        <div class="bg-gradient-to-r from-[#101B32] via-[#172B59] to-[#1E3A8A] text-white rounded-2xl p-6 shadow-xl flex flex-col md:flex-row md:items-center md:justify-between gap-4 border border-blue-400/20">
           <div>
             <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/10 text-xs font-semibold mb-2">
               <span class="w-2 h-2 rounded-full bg-[#16A36A] live-dot"></span>
-              Class: ${escapeHtml(p.className || "General")} • Student ID: ${escapeHtml(p.studentId || "Verified")}
+              ${escapeHtml(state.user?.email || p.email || "")} • ID: ${escapeHtml(p.studentId || "Verified")}
             </div>
-            <h1 class="text-2xl sm:text-3xl font-extrabold tracking-tight">Welcome back, ${escapeHtml(p.name || "Student")}!</h1>
-            <p class="text-slate-300 text-sm mt-1">Ready to achieve your next goal? All published exams and study resources are synced live.</p>
+            <h1 class="text-2xl sm:text-3xl font-extrabold tracking-tight flex flex-wrap items-baseline gap-2">
+              <span>Hi,</span>
+              <span class="text-blue-300 glow-name">${escapeHtml(displayName)}!</span>
+            </h1>
+            <p class="text-slate-300 text-sm mt-1">Welcome back to EXAMORA. All published exams, study materials, and results are synced live.</p>
           </div>
-          <!-- F. Quick Actions -->
           <div class="flex flex-wrap gap-2">
-            <button onclick="navigateStudent('exams')" class="px-4 py-2 rounded-xl bg-white text-[#101B32] font-bold text-xs shadow hover:bg-slate-100">View Exams</button>
-            <button onclick="navigateStudent('practice')" class="px-4 py-2 rounded-xl bg-[#2563EB] text-white font-bold text-xs shadow hover:bg-blue-500">Practice Questions</button>
-            <button onclick="navigateStudent('materials')" class="px-4 py-2 rounded-xl bg-[#16A36A] text-white font-bold text-xs shadow hover:bg-emerald-600">Study Materials</button>
-            <button onclick="navigateStudent('results')" class="px-4 py-2 rounded-xl bg-white/15 text-white font-bold text-xs hover:bg-white/25">My Results</button>
+            <button type="button" onclick="navigateStudent('exams')" class="px-4 py-2 rounded-xl bg-white text-[#101B32] font-bold text-xs shadow hover:bg-slate-100 cursor-pointer">View Exams</button>
+            <button type="button" onclick="navigateStudent('practice')" class="px-4 py-2 rounded-xl bg-[#2563EB] text-white font-bold text-xs shadow hover:bg-blue-500 cursor-pointer">Practice Questions</button>
+            <button type="button" onclick="navigateStudent('materials')" class="px-4 py-2 rounded-xl bg-[#16A36A] text-white font-bold text-xs shadow hover:bg-emerald-600 cursor-pointer">Study Materials</button>
+            <button type="button" onclick="navigateStudent('results')" class="px-4 py-2 rounded-xl bg-white/15 text-white font-bold text-xs hover:bg-white/25 cursor-pointer">My Results</button>
           </div>
         </div>
 
-        <!-- 10 Real-Data Stat Cards -->
         <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
           ${cards.map((c) => `
-            <button onclick="navigateStudent('${c.route}')" class="card-hover text-left bg-white dark:bg-[#101B32] border border-[#E2E8F0] dark:border-slate-800 rounded-2xl p-4 shadow-sm hover:border-[#2563EB]">
+            <button type="button" onclick="navigateStudent('${c.route}')" class="card-hover text-left bg-white dark:bg-[#101B32] border border-[#E2E8F0] dark:border-slate-800 rounded-2xl p-4 shadow-sm hover:border-[#2563EB] cursor-pointer">
               <div class="flex items-center justify-between mb-2">
                 <div class="p-2 rounded-xl bg-[#F4F7FC] dark:bg-slate-800 ${c.color}">
                   <i data-lucide="${c.icon}" class="w-4 h-4"></i>
@@ -979,12 +1016,11 @@
           `).join("")}
         </div>
 
-        <!-- A. Upcoming & Ongoing Exams + E. Admin Announcements -->
         <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
           <div class="lg:col-span-2 bg-white dark:bg-[#101B32] border border-[#E2E8F0] dark:border-slate-800 rounded-2xl p-5 shadow-sm">
             <div class="flex items-center justify-between mb-4">
-              <h2 class="font-bold text-base">Active & Scheduled Exams</h2>
-              <button onclick="navigateStudent('exams')" class="text-xs font-bold text-[#2563EB] hover:underline">Exam Center →</button>
+              <h2 class="font-bold text-base">Active &amp; Scheduled Exams</h2>
+              <button type="button" onclick="navigateStudent('exams')" class="text-xs font-bold text-[#2563EB] hover:underline cursor-pointer">Exam Center →</button>
             </div>
             <div class="space-y-3">
               ${state.exams.slice(0, 4).map((e) => `
@@ -999,7 +1035,7 @@
                     </div>
                   </div>
                   ${e.status === "Published" || e.status === "Ongoing"
-                    ? `<button onclick="navigateStudent('exam-instructions', '${e.id}')" class="px-4 py-2 rounded-xl bg-[#2563EB] text-white text-xs font-bold shrink-0">Start Exam</button>`
+                    ? `<button type="button" onclick="navigateStudent('exam-instructions', '${e.id}')" class="px-4 py-2 rounded-xl bg-[#2563EB] text-white text-xs font-bold shrink-0 cursor-pointer">Start Exam</button>`
                     : `<span class="text-xs font-semibold text-[#64748B]">${escapeHtml(e.startDate || e.status)}</span>`
                   }
                 </div>
@@ -1007,11 +1043,10 @@
             </div>
           </div>
 
-          <!-- Announcements -->
           <div class="bg-white dark:bg-[#101B32] border border-[#E2E8F0] dark:border-slate-800 rounded-2xl p-5 shadow-sm">
             <div class="flex items-center justify-between mb-4">
               <h2 class="font-bold text-base">Admin Announcements</h2>
-              <button onclick="navigateStudent('notifications')" class="text-xs font-bold text-[#2563EB] hover:underline">View All</button>
+              <button type="button" onclick="navigateStudent('notifications')" class="text-xs font-bold text-[#2563EB] hover:underline cursor-pointer">View All</button>
             </div>
             <div class="space-y-3 text-xs">
               ${state.announcements.slice(0, 4).map((a) => `
@@ -1019,17 +1054,16 @@
                   <div class="font-bold text-[#1E293B] dark:text-white">${escapeHtml(a.title)}</div>
                   <p class="text-[#64748B] mt-1 line-clamp-2">${escapeHtml(a.message)}</p>
                 </div>
-              `).join("") || `<div class="py-8 text-center text-[#64748B]">No announcements posted yet.</div>`}
+              `).join("") || `<div class="py-8 text-center text-xs text-[#64748B]">No announcements posted yet.</div>`}
             </div>
           </div>
         </div>
 
-        <!-- C. Recent Published Results & D. Performance Chart -->
         <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
           <div class="bg-white dark:bg-[#101B32] border border-[#E2E8F0] dark:border-slate-800 rounded-2xl p-5 shadow-sm">
             <div class="flex items-center justify-between mb-3">
               <h3 class="font-bold text-base">Recent Published Results</h3>
-              <button onclick="navigateStudent('results')" class="text-xs font-bold text-[#2563EB] hover:underline">All Results</button>
+              <button type="button" onclick="navigateStudent('results')" class="text-xs font-bold text-[#2563EB] hover:underline cursor-pointer">All Results</button>
             </div>
             ${state.results.length ? `
               <div class="space-y-2.5 text-xs">
@@ -1039,7 +1073,7 @@
                       <div class="font-bold">${escapeHtml(r.examName || "Examination")}</div>
                       <div class="text-[#64748B]">Score: ${r.obtainedMarks}/${r.totalMarks} (${r.percentage}%)</div>
                     </div>
-                    <button onclick="navigateStudent('result-details', '${r.id}')" class="px-3 py-1.5 rounded-lg bg-[#16A36A] text-white font-bold">View Result</button>
+                    <button type="button" onclick="navigateStudent('result-details', '${r.id}')" class="px-3 py-1.5 rounded-lg bg-[#16A36A] text-white font-bold cursor-pointer">View Result</button>
                   </div>
                 `).join("")}
               </div>
@@ -1080,11 +1114,9 @@
       }
     }
 
-    // -------------------------------------------------------------------------
-    // MODULE 2: STUDENT PROFILE (Admin-Locked Fields Enforced)
-    // -------------------------------------------------------------------------
     function renderStudentProfile(vp) {
       const p = state.profile || {};
+      const displayName = getGmailAccountName(state.user, p);
       vp.innerHTML = `
         <div>
           <h1 class="text-2xl font-extrabold">My Student Profile</h1>
@@ -1093,8 +1125,8 @@
 
         <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
           <div class="bg-white dark:bg-[#101B32] border border-[#E2E8F0] dark:border-slate-800 rounded-2xl p-6 text-center space-y-3">
-            <img src="${p.photoURL || `https://ui-avatars.com/api/?name=${encodeURIComponent(p.name || "Student")}&background=2563EB&color=fff`}" class="w-24 h-24 rounded-full mx-auto object-cover border-4 border-[#2563EB]/20" />
-            <h2 class="font-extrabold text-lg">${escapeHtml(p.name || "Student")}</h2>
+            <img src="${p.photoURL || state.user?.photoURL || `https://ui-avatars.com/api/?name=${encodeURIComponent(displayName)}&background=2563EB&color=fff`}" class="w-24 h-24 rounded-full mx-auto object-cover border-4 border-[#2563EB]/20" />
+            <h2 class="font-extrabold text-lg">${escapeHtml(displayName)}</h2>
             <div class="text-xs font-mono text-[#2563EB] font-bold">${escapeHtml(p.studentId || "ID Pending")}</div>
             <div>${statusBadge(p.status || "Active")}</div>
             <div class="pt-2">
@@ -1107,14 +1139,14 @@
 
           <form onsubmit="saveStudentProfile(event)" class="lg:col-span-2 bg-white dark:bg-[#101B32] border border-[#E2E8F0] dark:border-slate-800 rounded-2xl p-6 space-y-4 text-xs">
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div><label class="font-bold">Full Name</label><input id="prof-name" value="${escapeHtml(p.name || "")}" class="w-full mt-1 px-3 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700" /></div>
+              <div><label class="font-bold">Full Name</label><input id="prof-name" value="${escapeHtml(displayName)}" class="w-full mt-1 px-3 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700" /></div>
               <div><label class="font-bold">Mobile Number</label><input id="prof-phone" value="${escapeHtml(p.phone || "")}" class="w-full mt-1 px-3 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700" /></div>
-              <div><label class="font-bold">Email Address (Read-Only)</label><input disabled value="${escapeHtml(p.email || "")}" class="w-full mt-1 px-3 py-2 rounded-xl border bg-slate-100 dark:bg-slate-800 dark:border-slate-700" /></div>
+              <div><label class="font-bold">Email Address (Read-Only)</label><input disabled value="${escapeHtml(p.email || state.user?.email || "")}" class="w-full mt-1 px-3 py-2 rounded-xl border bg-slate-100 dark:bg-slate-800 dark:border-slate-700" /></div>
               <div><label class="font-bold">Student ID (Admin Locked)</label><input disabled value="${escapeHtml(p.studentId || "-")}" class="w-full mt-1 px-3 py-2 rounded-xl border bg-slate-100 dark:bg-slate-800 dark:border-slate-700" /></div>
               <div><label class="font-bold">Assigned Class (Admin Locked)</label><input disabled value="${escapeHtml(p.className || "-")}" class="w-full mt-1 px-3 py-2 rounded-xl border bg-slate-100 dark:bg-slate-800 dark:border-slate-700" /></div>
               <div><label class="font-bold">Roll Number (Admin Locked)</label><input disabled value="${escapeHtml(p.rollNumber || "-")}" class="w-full mt-1 px-3 py-2 rounded-xl border bg-slate-100 dark:bg-slate-800 dark:border-slate-700" /></div>
             </div>
-            <button type="submit" class="px-5 py-2.5 rounded-xl bg-[#2563EB] text-white font-bold">Update Allowed Details</button>
+            <button type="submit" class="px-5 py-2.5 rounded-xl bg-[#2563EB] text-white font-bold cursor-pointer">Update Allowed Details</button>
           </form>
         </div>
       `;
@@ -1130,6 +1162,7 @@
         phone,
         updatedAt: serverTimestamp()
       });
+      applyGreetingBanner(name);
       showToast("Profile updated.", "success");
     };
 
@@ -1141,14 +1174,10 @@
       const photoURL = await getDownloadURL(sRef);
       await updateDoc(doc(db, "users", state.profileDocId), { photoURL });
       document.getElementById("top-student-avatar").src = photoURL;
-      renderCurrentProfileRefresh();
+      if (state.route === "profile") renderStudentRoute();
       showToast("Profile photo updated.", "success");
     };
-    function renderCurrentProfileRefresh() { if (state.route === "profile") renderStudentRoute(); }
 
-    // -------------------------------------------------------------------------
-    // MODULE 3 & 4: EXAM CENTER & INSTRUCTIONS GATE
-    // -------------------------------------------------------------------------
     function renderExamCenter(vp) {
       vp.innerHTML = `
         <div>
@@ -1172,11 +1201,11 @@
             } else if (exam.status === "Scheduled") {
               actionBtn = `<span class="px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-bold text-[#64748B]">Starts: ${escapeHtml(exam.startDate || "Soon")}</span>`;
             } else if (inProgress) {
-              actionBtn = `<button onclick="navigateStudent('exam-instructions', '${exam.id}')" class="px-4 py-2 rounded-xl bg-[#E59A23] text-white text-xs font-bold">Resume Attempt</button>`;
+              actionBtn = `<button type="button" onclick="navigateStudent('exam-instructions', '${exam.id}')" class="px-4 py-2 rounded-xl bg-[#E59A23] text-white text-xs font-bold cursor-pointer">Resume Attempt</button>`;
             } else if ((exam.status === "Published" || exam.status === "Ongoing") && attemptsLeft > 0) {
-              actionBtn = `<button onclick="navigateStudent('exam-instructions', '${exam.id}')" class="px-4 py-2 rounded-xl bg-[#2563EB] text-white text-xs font-bold">Start Exam</button>`;
+              actionBtn = `<button type="button" onclick="navigateStudent('exam-instructions', '${exam.id}')" class="px-4 py-2 rounded-xl bg-[#2563EB] text-white text-xs font-bold cursor-pointer">Start Exam</button>`;
             } else if (publishedResult) {
-              actionBtn = `<button onclick="navigateStudent('result-details', '${publishedResult.id}')" class="px-4 py-2 rounded-xl bg-[#16A36A] text-white text-xs font-bold">View Result</button>`;
+              actionBtn = `<button type="button" onclick="navigateStudent('result-details', '${publishedResult.id}')" class="px-4 py-2 rounded-xl bg-[#16A36A] text-white text-xs font-bold cursor-pointer">View Result</button>`;
             } else {
               actionBtn = `<span class="text-xs font-semibold text-[#64748B]">Completed / No Attempts Left</span>`;
             }
@@ -1219,7 +1248,7 @@
               <span class="text-[#2563EB] font-bold uppercase">${escapeHtml(exam.subjectName || "Examination")}</span>
               <h1 class="text-2xl font-extrabold mt-0.5">${escapeHtml(exam.title)}</h1>
             </div>
-            <button onclick="navigateStudent('exams')" class="px-3 py-1.5 rounded-lg border font-semibold">← Back</button>
+            <button type="button" onclick="navigateStudent('exams')" class="px-3 py-1.5 rounded-lg border font-semibold cursor-pointer">← Back</button>
           </div>
 
           <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
@@ -1230,7 +1259,7 @@
           </div>
 
           <div class="p-4 rounded-xl bg-[#F4F7FC] dark:bg-slate-900 space-y-2 leading-relaxed">
-            <h3 class="font-bold text-sm">Exam Rules & Instructions</h3>
+            <h3 class="font-bold text-sm">Exam Rules &amp; Instructions</h3>
             <p>${escapeHtml(exam.instructions || "Read every question carefully. Answers auto-save continuously.")}</p>
             <ul class="list-disc pl-5 space-y-1 text-[#64748B]">
               <li>Negative Marking: <strong>-${exam.negativeMarking || 0}</strong> marks per wrong answer.</li>
@@ -1244,23 +1273,19 @@
             <span>I have read and understood the exam instructions.</span>
           </label>
 
-          <button id="begin-exam-btn" disabled onclick="startOrResumeExamAttempt('${exam.id}')" class="w-full py-3.5 rounded-xl bg-[#16A36A] disabled:opacity-40 text-white font-extrabold text-sm shadow-lg transition">
+          <button id="begin-exam-btn" type="button" disabled onclick="startOrResumeExamAttempt('${exam.id}')" class="w-full py-3.5 rounded-xl bg-[#16A36A] disabled:opacity-40 text-white font-extrabold text-sm shadow-lg transition cursor-pointer">
             Begin Authorized Examination
           </button>
         </div>
       `;
     }
 
-    // -------------------------------------------------------------------------
-    // MODULE 5 & 6: LIVE EXAM INTERFACE (Timer + Auto-Save + Secure Submit)
-    // -------------------------------------------------------------------------
     window.startOrResumeExamAttempt = async (examId) => {
       const exam = state.exams.find((e) => e.id === examId);
       if (!exam || !["Published", "Ongoing"].includes(exam.status)) {
         return showToast("This exam is not currently open.", "danger");
       }
 
-      // Check existing in-progress attempt first (Refresh-safe timer!)
       let attempt = state.attempts.find((a) => a.examId === examId && a.status === "Attempting");
       let attemptId = attempt?.id;
       let startEpoch = attempt?.startedAtEpoch;
@@ -1276,7 +1301,7 @@
           examTitle: exam.title,
           studentUid: state.user.uid,
           studentId: state.profile?.studentId || state.user.uid,
-          studentName: state.profile?.name || state.user.email,
+          studentName: getGmailAccountName(state.user, state.profile),
           status: "Attempting",
           answers: {},
           startedAtEpoch: startEpoch,
@@ -1287,7 +1312,6 @@
         attemptId = ref.id;
       }
 
-      // Fetch assigned questions (Strip correctAnswer & explanation from client memory during active exam!)
       const qIds = exam.questionIds || [];
       const fetchedQs = [];
       for (const qId of qIds) {
@@ -1303,7 +1327,6 @@
             marks: data.marks || exam.marksPerQuestion || 1,
             negativeMarks: data.negativeMarks ?? exam.negativeMarking ?? 0,
             questionImageUrl: data.questionImageUrl || ""
-            // Deliberately omitting correctAnswer & explanation during active exam!
           });
         }
       }
@@ -1345,7 +1368,6 @@
       const currentAns = state.answers[q.id];
 
       vp.innerHTML = `
-        <!-- Distraction-Free Exam Header -->
         <div class="bg-[#101B32] text-white rounded-2xl p-4 flex flex-wrap items-center justify-between gap-4 shadow-lg">
           <div>
             <div class="text-[11px] text-slate-400 font-semibold">${escapeHtml(state.activeExam.subjectName || "Live Examination")}</div>
@@ -1361,7 +1383,6 @@
         </div>
 
         <div class="grid grid-cols-1 lg:grid-cols-4 gap-6">
-          <!-- Question Workspace (3 cols) -->
           <div class="lg:col-span-3 bg-white dark:bg-[#101B32] border border-[#E2E8F0] dark:border-slate-800 rounded-2xl p-6 shadow-sm flex flex-col justify-between min-h-[420px] space-y-6">
             <div class="space-y-4">
               <div class="flex items-center justify-between border-b border-[#E2E8F0] dark:border-slate-800 pb-3 text-xs">
@@ -1372,31 +1393,28 @@
               <div class="text-base font-semibold leading-relaxed">${escapeHtml(q.questionText)}</div>
               ${q.questionImageUrl ? `<img src="${q.questionImageUrl}" class="max-h-64 rounded-xl border" />` : ""}
 
-              <!-- Dynamic Answer Input by Question Type -->
               <div class="space-y-2.5 pt-2 text-sm">
                 ${renderQuestionInputWidget(q, currentAns)}
               </div>
             </div>
 
-            <!-- Controls -->
             <div class="pt-4 border-t border-[#E2E8F0] dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs">
               <div class="flex gap-2">
-                <button ${state.currentQIndex === 0 ? "disabled" : ""} onclick="jumpToQuestion(${state.currentQIndex - 1})" class="px-4 py-2 rounded-xl border font-bold disabled:opacity-40">← Previous</button>
-                <button onclick="clearCurrentAnswer('${q.id}')" class="px-4 py-2 rounded-xl border text-[#64748B] font-semibold">Clear Response</button>
-                <button onclick="toggleMarkReview('${q.id}')" class="px-4 py-2 rounded-xl bg-[#E59A23]/15 text-[#E59A23] font-bold">
+                <button type="button" ${state.currentQIndex === 0 ? "disabled" : ""} onclick="jumpToQuestion(${state.currentQIndex - 1})" class="px-4 py-2 rounded-xl border font-bold disabled:opacity-40 cursor-pointer">← Previous</button>
+                <button type="button" onclick="clearCurrentAnswer('${q.id}')" class="px-4 py-2 rounded-xl border text-[#64748B] font-semibold cursor-pointer">Clear Response</button>
+                <button type="button" onclick="toggleMarkReview('${q.id}')" class="px-4 py-2 rounded-xl bg-[#E59A23]/15 text-[#E59A23] font-bold cursor-pointer">
                   ${state.markedForReview[q.id] ? "Unmark Review" : "Mark for Review"}
                 </button>
               </div>
               <div class="flex gap-2">
                 ${state.currentQIndex < state.activeQuestions.length - 1
-                  ? `<button onclick="jumpToQuestion(${state.currentQIndex + 1})" class="px-5 py-2.5 rounded-xl bg-[#2563EB] text-white font-bold">Save & Next →</button>`
-                  : `<button onclick="confirmExamSubmit()" class="px-5 py-2.5 rounded-xl bg-[#16A36A] text-white font-extrabold">Submit Exam</button>`
+                  ? `<button type="button" onclick="jumpToQuestion(${state.currentQIndex + 1})" class="px-5 py-2.5 rounded-xl bg-[#2563EB] text-white font-bold cursor-pointer">Save &amp; Next →</button>`
+                  : `<button type="button" onclick="confirmExamSubmit()" class="px-5 py-2.5 rounded-xl bg-[#16A36A] text-white font-extrabold cursor-pointer">Submit Exam</button>`
                 }
               </div>
             </div>
           </div>
 
-          <!-- Question Palette (1 col) -->
           <div class="bg-white dark:bg-[#101B32] border border-[#E2E8F0] dark:border-slate-800 rounded-2xl p-5 shadow-sm space-y-4">
             <h3 class="font-bold text-sm">Question Palette</h3>
             <div class="grid grid-cols-5 gap-2">
@@ -1409,7 +1427,7 @@
                 else if (isRev) cls = "bg-[#E59A23] text-white";
                 else if (isAns) cls = "bg-[#16A36A] text-white";
                 else if (state.visitedQs[item.id]) cls = "bg-[#DC4545]/20 text-[#DC4545]";
-                return `<button onclick="jumpToQuestion(${idx})" class="h-9 rounded-lg text-xs font-bold ${cls} ${isCur ? "ring-2 ring-[#2563EB]" : ""}">${idx + 1}</button>`;
+                return `<button type="button" onclick="jumpToQuestion(${idx})" class="h-9 rounded-lg text-xs font-bold cursor-pointer ${cls} ${isCur ? "ring-2 ring-[#2563EB]" : ""}">${idx + 1}</button>`;
               }).join("")}
             </div>
             <div class="space-y-1.5 text-[11px] text-[#64748B] pt-2 border-t border-[#E2E8F0] dark:border-slate-800">
@@ -1417,7 +1435,7 @@
               <div class="flex items-center gap-2"><span class="w-3 h-3 rounded bg-[#E59A23]"></span> Marked for Review</div>
               <div class="flex items-center gap-2"><span class="w-3 h-3 rounded bg-[#DC4545]/20"></span> Visited / Unanswered</div>
             </div>
-            <button onclick="confirmExamSubmit()" class="w-full py-2.5 rounded-xl bg-[#16A36A] text-white text-xs font-extrabold shadow">Final Submit Exam</button>
+            <button type="button" onclick="confirmExamSubmit()" class="w-full py-2.5 rounded-xl bg-[#16A36A] text-white text-xs font-extrabold shadow cursor-pointer">Final Submit Exam</button>
           </div>
         </div>
       `;
@@ -1426,9 +1444,9 @@
     function renderQuestionInputWidget(q, currentAns) {
       if (q.questionType === "Multiple Correct MCQ") {
         const selectedArr = Array.isArray(currentAns) ? currentAns : [];
-        return (q.options || []).map((opt) => `
+        return (q.options || []).map((opt, idx) => `
           <label class="flex items-center gap-3 p-3.5 rounded-xl border ${selectedArr.includes(opt) ? "border-[#2563EB] bg-[#2563EB]/10" : "border-[#E2E8F0] dark:border-slate-700"} cursor-pointer">
-            <input type="checkbox" ${selectedArr.includes(opt) ? "checked" : ""} onchange="toggleMultiAnswer('${q.id}', '${escapeAttr(opt)}')" />
+            <input type="checkbox" ${selectedArr.includes(opt) ? "checked" : ""} onchange="toggleMultiAnswer('${q.id}', ${idx})" />
             <span>${escapeHtml(opt)}</span>
           </label>
         `).join("");
@@ -1444,9 +1462,9 @@
       if (["Fill in the Blanks", "Short Answer", "Long Answer"].includes(q.questionType) || !(q.options && q.options.length)) {
         return `<textarea rows="4" oninput="recordSingleAnswer('${q.id}', this.value)" placeholder="Type your answer here..." class="w-full p-3.5 rounded-xl border border-[#E2E8F0] dark:bg-slate-900 dark:border-slate-700 text-sm">${escapeHtml(currentAns || "")}</textarea>`;
       }
-      return (q.options || []).map((opt) => `
+      return (q.options || []).map((opt, idx) => `
         <label class="flex items-center gap-3 p-3.5 rounded-xl border ${currentAns === opt ? "border-[#2563EB] bg-[#2563EB]/10" : "border-[#E2E8F0] dark:border-slate-700"} cursor-pointer">
-          <input type="radio" name="q_${q.id}" ${currentAns === opt ? "checked" : ""} onchange="recordSingleAnswer('${q.id}', '${escapeAttr(opt)}')" />
+          <input type="radio" name="q_${q.id}" ${currentAns === opt ? "checked" : ""} onchange="recordOptionAnswer('${q.id}', ${idx})" />
           <span>${escapeHtml(opt)}</span>
         </label>
       `).join("");
@@ -1457,13 +1475,22 @@
       renderStudentRoute();
     };
 
+    window.recordOptionAnswer = async (qId, optIdx) => {
+      const q = state.activeQuestions.find((item) => item.id === qId);
+      const val = q?.options?.[optIdx] ?? "";
+      await window.recordSingleAnswer(qId, val);
+    };
+
     window.recordSingleAnswer = async (qId, val) => {
       state.answers[qId] = val;
       await autoSaveAnswersToFirestore();
       renderStudentRoute();
     };
 
-    window.toggleMultiAnswer = async (qId, opt) => {
+    window.toggleMultiAnswer = async (qId, optIdx) => {
+      const q = state.activeQuestions.find((item) => item.id === qId);
+      const opt = q?.options?.[optIdx];
+      if (!opt) return;
       const arr = Array.isArray(state.answers[qId]) ? [...state.answers[qId]] : [];
       const i = arr.indexOf(opt);
       if (i === -1) arr.push(opt); else arr.splice(i, 1);
@@ -1516,8 +1543,8 @@
             <div class="p-3 rounded-xl bg-[#E59A23]/10 text-[#E59A23]"><div>Marked</div><div class="text-lg font-extrabold">${marked}</div></div>
           </div>
         </div>`,
-        `<button onclick="closeModal()" class="px-4 py-2 rounded-lg border text-xs font-semibold">Continue Exam</button>
-         <button onclick="closeModal(); finalizeExamSubmission(false)" class="px-5 py-2 rounded-lg bg-[#16A36A] text-white text-xs font-bold">Yes, Submit Exam</button>`
+        `<button type="button" onclick="closeModal()" class="px-4 py-2 rounded-lg border text-xs font-semibold cursor-pointer">Continue Exam</button>
+         <button type="button" onclick="closeModal(); finalizeExamSubmission(false)" class="px-5 py-2 rounded-lg bg-[#16A36A] text-white text-xs font-bold cursor-pointer">Yes, Submit Exam</button>`
       );
     };
 
@@ -1527,7 +1554,6 @@
       const attemptId = state.activeAttemptId;
       if (!exam || !attemptId) return;
 
-      // Lock attempt
       await updateDoc(doc(db, "exam_attempts", attemptId), {
         answers: state.answers,
         status: "Submitted",
@@ -1535,7 +1561,6 @@
         submittedAt: serverTimestamp()
       });
 
-      // Evaluate objective questions and store result with `published: false` (unless Admin configured immediate auto-release)
       let obtainedMarks = 0;
       let correctCount = 0;
       let incorrectCount = 0;
@@ -1572,7 +1597,7 @@
         subjectName: exam.subjectName || "General",
         studentUid: state.user.uid,
         studentId: state.profile?.studentId || state.user.uid,
-        studentName: state.profile?.name || state.user.email,
+        studentName: getGmailAccountName(state.user, state.profile),
         totalQuestions: state.activeQuestions.length,
         correctAnswers: correctCount,
         incorrectAnswers: incorrectCount,
@@ -1614,16 +1639,13 @@
             <div><strong>Submitted At:</strong> ${escapeHtml(sum.submittedAt)}</div>
           </div>
           <div class="pt-2 flex justify-center gap-3">
-            <button onclick="navigateStudent('dashboard')" class="px-5 py-2.5 rounded-xl bg-[#2563EB] text-white text-xs font-bold">Back to Dashboard</button>
-            ${sum.immediatePublish ? `<button onclick="navigateStudent('results')" class="px-5 py-2.5 rounded-xl bg-[#16A36A] text-white text-xs font-bold">View Result</button>` : ""}
+            <button type="button" onclick="navigateStudent('dashboard')" class="px-5 py-2.5 rounded-xl bg-[#2563EB] text-white text-xs font-bold cursor-pointer">Back to Dashboard</button>
+            ${sum.immediatePublish ? `<button type="button" onclick="navigateStudent('results')" class="px-5 py-2.5 rounded-xl bg-[#16A36A] text-white text-xs font-bold cursor-pointer">View Result</button>` : ""}
           </div>
         </div>
       `;
     }
 
-    // -------------------------------------------------------------------------
-    // MODULE 7: MY RESULTS (Strictly Admin-Published Results Only)
-    // -------------------------------------------------------------------------
     function renderMyResults(vp) {
       vp.innerHTML = `
         <div>
@@ -1654,7 +1676,7 @@
                     <td class="py-3 px-3 font-extrabold text-[#2563EB]">${r.percentage}%</td>
                     <td class="py-3 px-3">${statusBadge(passed ? "PASS" : "FAIL")}</td>
                     <td class="py-3 px-3 text-right">
-                      <button onclick="navigateStudent('result-details', '${r.id}')" class="px-3 py-1.5 rounded-lg bg-[#2563EB] text-white font-bold">View Scorecard</button>
+                      <button type="button" onclick="navigateStudent('result-details', '${r.id}')" class="px-3 py-1.5 rounded-lg bg-[#2563EB] text-white font-bold cursor-pointer">View Scorecard</button>
                     </td>
                   </tr>
                 `;
@@ -1678,8 +1700,8 @@
               <h1 class="text-2xl font-extrabold mt-0.5">${escapeHtml(r.examName)}</h1>
             </div>
             <div class="flex gap-2">
-              <button onclick="window.print()" class="px-3 py-1.5 rounded-lg border font-bold">Print</button>
-              <button onclick="navigateStudent('results')" class="px-3 py-1.5 rounded-lg bg-[#2563EB] text-white font-bold">← All Results</button>
+              <button type="button" onclick="window.print()" class="px-3 py-1.5 rounded-lg border font-bold cursor-pointer">Print</button>
+              <button type="button" onclick="navigateStudent('results')" class="px-3 py-1.5 rounded-lg bg-[#2563EB] text-white font-bold cursor-pointer">← All Results</button>
             </div>
           </div>
 
@@ -1691,7 +1713,7 @@
           </div>
 
           <div class="p-4 rounded-xl bg-[#F4F7FC] dark:bg-slate-900 space-y-1">
-            <div><strong>Student Name:</strong> ${escapeHtml(state.profile?.name || r.studentName)}</div>
+            <div><strong>Student Name:</strong> ${escapeHtml(getGmailAccountName(state.user, state.profile))}</div>
             <div><strong>Student ID:</strong> ${escapeHtml(state.profile?.studentId || r.studentId)}</div>
             <div><strong>Class:</strong> ${escapeHtml(state.profile?.className || "-")}</div>
           </div>
@@ -1699,9 +1721,6 @@
       `;
     }
 
-    // -------------------------------------------------------------------------
-    // MODULE 8: PRACTICE QUESTIONS (Published/Approved Pool + Bookmarks)
-    // -------------------------------------------------------------------------
     function renderPracticeQuestions(vp) {
       const pool = state.questions.filter((q) => {
         if (state.practiceFilters.subject && q.subjectName !== state.practiceFilters.subject) return false;
@@ -1736,7 +1755,7 @@
           <div class="bg-white dark:bg-[#101B32] border border-[#E2E8F0] dark:border-slate-800 rounded-2xl p-6 shadow-sm space-y-5">
             <div class="flex items-center justify-between text-xs">
               <span class="font-bold text-[#2563EB]">Question ${state.practiceIndex + 1} of ${pool.length} • ${escapeHtml(q.subjectName || "General")} (${escapeHtml(q.difficulty || "Medium")})</span>
-              <button onclick="toggleBookmarkQuestion('${q.id}')" class="px-3 py-1.5 rounded-lg border font-bold ${isBookmarked ? "bg-[#E59A23]/15 text-[#E59A23] border-[#E59A23]" : ""}">
+              <button type="button" onclick="toggleBookmarkQuestion('${q.id}')" class="px-3 py-1.5 rounded-lg border font-bold cursor-pointer ${isBookmarked ? "bg-[#E59A23]/15 text-[#E59A23] border-[#E59A23]" : ""}">
                 ${isBookmarked ? "★ Bookmarked" : "☆ Bookmark"}
               </button>
             </div>
@@ -1744,7 +1763,7 @@
             <div class="text-base font-semibold">${escapeHtml(q.questionText)}</div>
 
             <div class="space-y-2.5 text-sm">
-              ${(q.options || []).map((opt) => {
+              ${(q.options || []).map((opt, idx) => {
                 let borderCls = "border-[#E2E8F0] dark:border-slate-700";
                 if (state.practiceSubmitted) {
                   if (opt === q.correctAnswer) borderCls = "border-[#16A36A] bg-[#16A36A]/15 font-bold";
@@ -1753,7 +1772,7 @@
                   borderCls = "border-[#2563EB] bg-[#2563EB]/10";
                 }
                 return `
-                  <button onclick="state.practiceSelectedAnswer='${escapeAttr(opt)}'; renderStudentRoute()" class="w-full text-left p-3.5 rounded-xl border ${borderCls} transition">
+                  <button type="button" onclick="selectPracticeOption('${q.id}', ${idx})" class="w-full text-left p-3.5 rounded-xl border ${borderCls} transition cursor-pointer">
                     ${escapeHtml(opt)}
                   </button>
                 `;
@@ -1768,16 +1787,23 @@
             ` : ""}
 
             <div class="flex justify-between pt-3 border-t border-[#E2E8F0] dark:border-slate-800 text-xs">
-              <button ${state.practiceIndex === 0 ? "disabled" : ""} onclick="state.practiceIndex--; state.practiceSelectedAnswer=null; state.practiceSubmitted=false; renderStudentRoute()" class="px-4 py-2 rounded-xl border font-bold disabled:opacity-40">← Previous</button>
+              <button type="button" ${state.practiceIndex === 0 ? "disabled" : ""} onclick="state.practiceIndex--; state.practiceSelectedAnswer=null; state.practiceSubmitted=false; renderStudentRoute()" class="px-4 py-2 rounded-xl border font-bold disabled:opacity-40 cursor-pointer">← Previous</button>
               <div class="flex gap-2">
-                <button onclick="state.practiceSubmitted=true; renderStudentRoute()" class="px-5 py-2 rounded-xl bg-[#16A36A] text-white font-bold">Check Answer</button>
-                <button ${state.practiceIndex >= pool.length - 1 ? "disabled" : ""} onclick="state.practiceIndex++; state.practiceSelectedAnswer=null; state.practiceSubmitted=false; renderStudentRoute()" class="px-4 py-2 rounded-xl bg-[#2563EB] text-white font-bold disabled:opacity-40">Next →</button>
+                <button type="button" onclick="state.practiceSubmitted=true; renderStudentRoute()" class="px-5 py-2 rounded-xl bg-[#16A36A] text-white font-bold cursor-pointer">Check Answer</button>
+                <button type="button" ${state.practiceIndex >= pool.length - 1 ? "disabled" : ""} onclick="state.practiceIndex++; state.practiceSelectedAnswer=null; state.practiceSubmitted=false; renderStudentRoute()" class="px-4 py-2 rounded-xl bg-[#2563EB] text-white font-bold disabled:opacity-40 cursor-pointer">Next →</button>
               </div>
             </div>
           </div>
         ` : `<div class="bg-white dark:bg-[#101B32] border rounded-2xl p-10 text-center text-xs text-[#64748B]">No practice questions published yet.</div>`}
       `;
     }
+
+    window.selectPracticeOption = (qId, optIdx) => {
+      const q = state.questions.find((item) => item.id === qId);
+      if (!q) return;
+      state.practiceSelectedAnswer = q.options?.[optIdx] ?? null;
+      renderStudentRoute();
+    };
 
     window.toggleBookmarkQuestion = (qId) => {
       const q = state.questions.find((item) => item.id === qId);
@@ -1793,13 +1819,10 @@
       renderStudentRoute();
     };
 
-    // -------------------------------------------------------------------------
-    // MODULE 9: SUBJECTS, CHAPTERS & TOPICS
-    // -------------------------------------------------------------------------
     function renderSubjectsView(vp) {
       vp.innerHTML = `
         <div>
-          <h1 class="text-2xl font-extrabold">Subjects & Syllabus Structure</h1>
+          <h1 class="text-2xl font-extrabold">Subjects &amp; Syllabus Structure</h1>
           <p class="text-xs text-[#64748B]">Curriculum configured by EXAMORA Admin for your class.</p>
         </div>
         <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
@@ -1823,9 +1846,6 @@
       `;
     }
 
-    // -------------------------------------------------------------------------
-    // MODULE 10: STUDY MATERIALS LIBRARY
-    // -------------------------------------------------------------------------
     function renderStudyMaterialsView(vp) {
       vp.innerHTML = `
         <div>
@@ -1850,9 +1870,6 @@
       `;
     }
 
-    // -------------------------------------------------------------------------
-    // MODULE 11: PERFORMANCE ANALYTICS
-    // -------------------------------------------------------------------------
     function renderPerformanceAnalytics(vp) {
       const scores = state.results.map((r) => Number(r.percentage || 0));
       const avg = scores.length ? (scores.reduce((a, b) => a + b, 0) / scores.length).toFixed(1) + "%" : "No Data";
@@ -1892,9 +1909,6 @@
       }
     }
 
-    // -------------------------------------------------------------------------
-    // MODULE 12: BOOKMARKS
-    // -------------------------------------------------------------------------
     function renderBookmarksView(vp) {
       vp.innerHTML = `
         <div>
@@ -1908,24 +1922,21 @@
                 <span class="font-bold text-[#2563EB]">${escapeHtml(b.subjectName || "General")}</span>
                 <div class="font-semibold text-sm mt-0.5">${escapeHtml(b.questionText)}</div>
               </div>
-              <button onclick="toggleBookmarkQuestion('${b.id}')" class="px-3 py-1.5 rounded-lg bg-[#DC4545]/10 text-[#DC4545] font-bold">Remove</button>
+              <button type="button" onclick="toggleBookmarkQuestion('${b.id}')" class="px-3 py-1.5 rounded-lg bg-[#DC4545]/10 text-[#DC4545] font-bold cursor-pointer">Remove</button>
             </div>
           `).join("") : `<div class="bg-white dark:bg-[#101B32] border rounded-2xl p-10 text-center text-xs text-[#64748B]">No bookmarked questions yet.</div>`}
         </div>
       `;
     }
 
-    // -------------------------------------------------------------------------
-    // MODULE 13: NOTIFICATIONS & ANNOUNCEMENTS
-    // -------------------------------------------------------------------------
     function renderNotificationsView(vp) {
       vp.innerHTML = `
         <div class="flex items-center justify-between">
           <div>
-            <h1 class="text-2xl font-extrabold">Notifications & Announcements</h1>
+            <h1 class="text-2xl font-extrabold">Notifications &amp; Announcements</h1>
             <p class="text-xs text-[#64748B]">Official notices published by EXAMORA Administration.</p>
           </div>
-          <button onclick="markAllNotifsRead()" class="px-4 py-2 rounded-xl border text-xs font-bold">Mark All as Read</button>
+          <button type="button" onclick="markAllNotifsRead()" class="px-4 py-2 rounded-xl border text-xs font-bold cursor-pointer">Mark All as Read</button>
         </div>
         <div class="space-y-3">
           ${state.announcements.length ? state.announcements.map((a) => {
@@ -1960,9 +1971,6 @@
       renderStudentRoute();
     };
 
-    // -------------------------------------------------------------------------
-    // MODULE 14: CERTIFICATES (Issued by Admin + PDF Download)
-    // -------------------------------------------------------------------------
     function renderCertificatesView(vp) {
       vp.innerHTML = `
         <div>
@@ -1978,14 +1986,16 @@
               </div>
               <h3 class="font-extrabold text-lg">${escapeHtml(c.examName)}</h3>
               <p class="text-xs text-[#64748B]">Issued to <strong>${escapeHtml(c.studentName)}</strong> • Score: <strong>${escapeHtml(c.marks)}</strong></p>
-              <button onclick="downloadStudentCertPDF('${escapeAttr(c.studentName)}', '${escapeAttr(c.examName)}', '${escapeAttr(c.marks)}', '${escapeAttr(c.certificateId)}')" class="px-4 py-2 rounded-xl bg-[#16A36A] text-white text-xs font-bold">Download Certificate PDF</button>
+              <button type="button" onclick="downloadStudentCertById('${c.id}')" class="px-4 py-2 rounded-xl bg-[#16A36A] text-white text-xs font-bold cursor-pointer">Download Certificate PDF</button>
             </div>
           `).join("") : `<div class="col-span-full bg-white dark:bg-[#101B32] border rounded-2xl p-10 text-center text-xs text-[#64748B]">No certificates issued to your account yet.</div>`}
         </div>
       `;
     }
 
-    window.downloadStudentCertPDF = (student, exam, marks, certId) => {
+    window.downloadStudentCertById = (certDocId) => {
+      const c = state.certificates.find((item) => item.id === certDocId);
+      if (!c) return;
       const { jsPDF } = window.jspdf;
       const pdf = new jsPDF({ orientation: "landscape" });
       pdf.setDrawColor(37, 99, 235);
@@ -1998,23 +2008,20 @@
       pdf.text("This certifies that", 148, 76, { align: "center" });
       pdf.setFontSize(24);
       pdf.setTextColor(37, 99, 235);
-      pdf.text(student, 148, 96, { align: "center" });
+      pdf.text(String(c.studentName || ""), 148, 96, { align: "center" });
       pdf.setFontSize(14);
       pdf.setTextColor(30, 41, 59);
-      pdf.text(`has successfully completed ${exam} with score: ${marks}`, 148, 116, { align: "center" });
+      pdf.text(`has successfully completed ${c.examName} with score: ${c.marks}`, 148, 116, { align: "center" });
       pdf.setFontSize(10);
-      pdf.text(`Verification ID: ${certId} • Official EXAMORA Credential`, 148, 165, { align: "center" });
-      pdf.save(`${certId}.pdf`);
+      pdf.text(`Verification ID: ${c.certificateId} • Official EXAMORA Credential`, 148, 165, { align: "center" });
+      pdf.save(`${c.certificateId || "certificate"}.pdf`);
     };
 
-    // -------------------------------------------------------------------------
-    // MODULE 15: HELP & SUPPORT
-    // -------------------------------------------------------------------------
     function renderHelpSupportView(vp) {
       vp.innerHTML = `
         <div class="max-w-3xl space-y-5">
           <div>
-            <h1 class="text-2xl font-extrabold">Help & Student Support</h1>
+            <h1 class="text-2xl font-extrabold">Help &amp; Student Support</h1>
             <p class="text-xs text-[#64748B]">Need assistance? Contact EXAMORA Support at <strong>${escapeHtml(state.settings.contactEmail)}</strong></p>
           </div>
           <div class="bg-white dark:bg-[#101B32] border border-[#E2E8F0] dark:border-slate-800 rounded-2xl p-6 space-y-4 text-xs">
@@ -2026,9 +2033,6 @@
       `;
     }
 
-    // -------------------------------------------------------------------------
-    // MODULE 16: STUDENT SETTINGS
-    // -------------------------------------------------------------------------
     function renderStudentSettingsView(vp) {
       vp.innerHTML = `
         <div class="max-w-2xl space-y-5">
@@ -2039,7 +2043,7 @@
           <form onsubmit="changeStudentPassword(event)" class="bg-white dark:bg-[#101B32] border border-[#E2E8F0] dark:border-slate-800 rounded-2xl p-6 space-y-4 text-xs">
             <h3 class="font-bold text-sm">Change Password</h3>
             <div><label class="font-bold">New Password (min 6 characters)</label><input id="new-pass" type="password" minlength="6" required class="w-full mt-1 px-3 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700" /></div>
-            <button type="submit" class="px-5 py-2.5 rounded-xl bg-[#2563EB] text-white font-bold">Update Password</button>
+            <button type="submit" class="px-5 py-2.5 rounded-xl bg-[#2563EB] text-white font-bold cursor-pointer">Update Password</button>
           </form>
         </div>
       `;
@@ -2056,9 +2060,6 @@
       }
     };
 
-    // =========================================================================
-    // 7. UTILITIES
-    // =========================================================================
     function formatSeconds(sec) {
       const s = Math.max(0, sec);
       const mins = Math.floor(s / 60);
@@ -2084,10 +2085,6 @@
 
     function escapeHtml(str) {
       return String(str ?? "").replace(/[&<>"']/g, (m) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
-    }
-
-    function escapeAttr(str) {
-      return String(str ?? "").replace(/\/g, "\\").replace(/'/g, "\'");
     }
 
     window.openModal = (title, bodyHtml, footerHtml = "") => {
