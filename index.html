@@ -432,14 +432,19 @@
         category: "Final Examination",
         className: "",
         subjectId: "",
+        subjectName: "",
         chapterId: "",
         questionIds: [],
         totalMarks: 0,
-        passingMarks: 0,
+        passingMarks: 33,
         marksPerQuestion: 1,
-        negativeMarking: 0.25,
+        negativeMarking: 0,
         durationMinutes: 60,
         startDate: "",
+        startTime: "",
+        endDate: "",
+        endTime: "",
+        status: "Published",
         maxAttempts: 1,
         randomQuestionOrder: true,
         randomOptionOrder: true,
@@ -448,6 +453,26 @@
         resultVisibility: "After Admin Approval",
         instructions: "Read every question carefully before answering."
       },
+      examQuestionSearch: "",
+      examBuilderError: "",
+      certBuilder: {
+        searchQuery: "",
+        selectedStudentUid: "",
+        selectedStudentId: "",
+        studentName: "",
+        certificateTitle: "Certificate of Merit",
+        certificateType: "Examination Achievement",
+        courseOrExam: "",
+        description: "Awarded for outstanding academic performance and examination completion.",
+        issueDate: new Date().toISOString().split("T")[0],
+        certificateId: "EXM-" + Math.random().toString(36).substring(2, 8).toUpperCase(),
+        remarks: "",
+        signatureDataUrl: "",
+        notFoundMessage: "",
+        formError: ""
+      },
+      verifyCertIdInput: "",
+      verifyCertResult: null,
       aiGeneratedDrafts: []
     };
 
@@ -1908,102 +1933,276 @@
 
     function captureExamBuilderInputs() {
       const d = state.examDraft;
-      const titleEl = document.getElementById("eb-title");
-      const classEl = document.getElementById("eb-class");
-      const subEl = document.getElementById("eb-subject");
-      const dateEl = document.getElementById("eb-start-date");
-      const durEl = document.getElementById("eb-duration");
-      if (titleEl) d.title = titleEl.value;
-      if (classEl) d.className = classEl.value;
-      if (subEl) d.subjectId = subEl.value;
-      if (dateEl) d.startDate = dateEl.value;
-      if (durEl) d.durationMinutes = Number(durEl.value) || 60;
+      const g = (id) => document.getElementById(id);
+      if (g("eb-title")) d.title = g("eb-title").value;
+      if (g("eb-desc")) d.description = g("eb-desc").value;
+      if (g("eb-class")) d.className = g("eb-class").value;
+      if (g("eb-subject")) {
+        d.subjectId = g("eb-subject").value;
+        d.subjectName = g("eb-subject").value;
+      }
+      if (g("eb-start-date")) d.startDate = g("eb-start-date").value;
+      if (g("eb-start-time")) d.startTime = g("eb-start-time").value;
+      if (g("eb-end-date")) d.endDate = g("eb-end-date").value;
+      if (g("eb-end-time")) d.endTime = g("eb-end-time").value;
+      if (g("eb-duration")) d.durationMinutes = Number(g("eb-duration").value) || 0;
+      if (g("eb-passing")) d.passingMarks = Number(g("eb-passing").value) || 0;
+      if (g("eb-neg")) d.negativeMarking = Number(g("eb-neg").value) || 0;
+      if (g("eb-status")) d.status = g("eb-status").value;
+      if (g("eb-instructions")) d.instructions = g("eb-instructions").value;
+      if (g("eb-q-search")) state.examQuestionSearch = g("eb-q-search").value;
+    }
+
+    function recalculateExamMarks() {
+      const uniqueIds = Array.from(new Set(state.examDraft.questionIds || []));
+      state.examDraft.questionIds = uniqueIds;
+      let sum = 0;
+      uniqueIds.forEach((qid) => {
+        const found = state.collections.questions.find((q) => q.id === qid);
+        sum += Number(found?.marks || state.examDraft.marksPerQuestion || 1);
+      });
+      state.examDraft.totalMarks = sum;
     }
 
     function renderExamBuilderModule(vp) {
+      captureExamBuilderInputs();
+      recalculateExamMarks();
       const d = state.examDraft;
-      const approvedQs = state.collections.questions.filter((q) => q.status === "Approved" || q.status === "Published" || q.status === "Draft");
+      const qSearch = (state.examQuestionSearch || "").trim().toLowerCase();
+      const availableQs = state.collections.questions
+        .filter((q) => ["Approved", "Published", "Draft"].includes(q.status))
+        .filter((q) => {
+          if (!qSearch) return true;
+          return (q.title || "").toLowerCase().includes(qSearch)
+            || (q.questionText || "").toLowerCase().includes(qSearch)
+            || (q.subjectName || "").toLowerCase().includes(qSearch);
+        });
+
+      const statuses = ["Draft", "Scheduled", "Published", "Active", "Completed", "Cancelled"];
+
       vp.innerHTML = `
-        <div class="flex items-center justify-between">
+        <div class="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h1 class="text-2xl font-extrabold">Exam Builder &amp; Scheduler</h1>
-            <p class="text-xs text-[#64748B]">Configure exam details, schedule, select questions, and save/publish to Firestore.</p>
+            <h1 class="text-2xl font-extrabold">Exam Builder &amp; Exam Scheduler</h1>
+            <p class="text-xs text-[#64748B]">Create, schedule, and publish exams directly to Firestore for Student Panel sync.</p>
           </div>
           <button type="button" onclick="navigateTo('exams')" class="px-4 py-2 rounded-xl border text-xs font-semibold cursor-pointer">← Back to Exams</button>
         </div>
-        <div class="bg-white dark:bg-[#101B32] border border-[#E2E8F0] dark:border-slate-800 rounded-2xl p-6 shadow-sm space-y-4 text-xs">
-          <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <div><label class="font-bold">Exam Title *</label><input id="eb-title" value="${escapeHtml(d.title)}" oninput="captureExamBuilderInputs()" onchange="captureExamBuilderInputs()" placeholder="Enter exam title..." class="w-full mt-1 px-3 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700" /></div>
-            <div><label class="font-bold">Class</label><input id="eb-class" value="${escapeHtml(d.className)}" oninput="captureExamBuilderInputs()" onchange="captureExamBuilderInputs()" placeholder="e.g., Class 12" class="w-full mt-1 px-3 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700" /></div>
-            <div><label class="font-bold">Subject</label><input id="eb-subject" value="${escapeHtml(d.subjectId)}" oninput="captureExamBuilderInputs()" onchange="captureExamBuilderInputs()" placeholder="e.g., Physics" class="w-full mt-1 px-3 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700" /></div>
+
+        <div class="bg-white dark:bg-[#101B32] border border-[#E2E8F0] dark:border-slate-800 rounded-2xl p-6 shadow-sm space-y-5 text-xs">
+          ${state.examBuilderError ? `
+            <div class="p-3.5 rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800 text-[#DC4545] font-bold flex items-center gap-2">
+              <i data-lucide="alert-triangle" class="w-4 h-4 shrink-0"></i>
+              <span>${escapeHtml(state.examBuilderError)}</span>
+            </div>
+          ` : ""}
+
+          <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
+            <div class="md:col-span-2">
+              <label class="font-bold">Exam Title / Name *</label>
+              <input id="eb-title" type="text" value="${escapeHtml(d.title)}" oninput="captureExamBuilderInputs()" onchange="captureExamBuilderInputs()" placeholder="e.g., Mid-Term Physics Assessment" class="w-full mt-1 px-3.5 py-2.5 rounded-xl border dark:bg-slate-900 dark:border-slate-700" />
+            </div>
+            <div>
+              <label class="font-bold">Class</label>
+              <input id="eb-class" type="text" value="${escapeHtml(d.className)}" oninput="captureExamBuilderInputs()" onchange="captureExamBuilderInputs()" placeholder="e.g., Class 12" class="w-full mt-1 px-3.5 py-2.5 rounded-xl border dark:bg-slate-900 dark:border-slate-700" />
+            </div>
+            <div>
+              <label class="font-bold">Subject</label>
+              <input id="eb-subject" type="text" value="${escapeHtml(d.subjectName || d.subjectId)}" oninput="captureExamBuilderInputs()" onchange="captureExamBuilderInputs()" placeholder="e.g., Physics" class="w-full mt-1 px-3.5 py-2.5 rounded-xl border dark:bg-slate-900 dark:border-slate-700" />
+            </div>
           </div>
-          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div><label class="font-bold">Schedule Date (Optional)</label><input id="eb-start-date" type="date" value="${escapeHtml(d.startDate || "")}" oninput="captureExamBuilderInputs()" onchange="captureExamBuilderInputs()" class="w-full mt-1 px-3 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700" /></div>
-            <div><label class="font-bold">Duration (Minutes)</label><input id="eb-duration" type="number" min="1" value="${Number(d.durationMinutes) || 60}" oninput="captureExamBuilderInputs()" onchange="captureExamBuilderInputs()" class="w-full mt-1 px-3 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700" /></div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 p-4 rounded-xl bg-[#F4F7FC] dark:bg-slate-900 border border-[#E2E8F0] dark:border-slate-800">
+            <div>
+              <label class="font-bold">Start Date</label>
+              <input id="eb-start-date" type="date" value="${escapeHtml(d.startDate || "")}" oninput="captureExamBuilderInputs()" onchange="captureExamBuilderInputs()" class="w-full mt-1 px-3 py-2 rounded-xl border bg-white dark:bg-slate-950 dark:border-slate-700" />
+            </div>
+            <div>
+              <label class="font-bold">Start Time</label>
+              <input id="eb-start-time" type="time" value="${escapeHtml(d.startTime || "")}" oninput="captureExamBuilderInputs()" onchange="captureExamBuilderInputs()" class="w-full mt-1 px-3 py-2 rounded-xl border bg-white dark:bg-slate-950 dark:border-slate-700" />
+            </div>
+            <div>
+              <label class="font-bold">End Date</label>
+              <input id="eb-end-date" type="date" value="${escapeHtml(d.endDate || "")}" oninput="captureExamBuilderInputs()" onchange="captureExamBuilderInputs()" class="w-full mt-1 px-3 py-2 rounded-xl border bg-white dark:bg-slate-950 dark:border-slate-700" />
+            </div>
+            <div>
+              <label class="font-bold">End Time</label>
+              <input id="eb-end-time" type="time" value="${escapeHtml(d.endTime || "")}" oninput="captureExamBuilderInputs()" onchange="captureExamBuilderInputs()" class="w-full mt-1 px-3 py-2 rounded-xl border bg-white dark:bg-slate-950 dark:border-slate-700" />
+            </div>
           </div>
-          <div class="space-y-2 max-h-60 overflow-y-auto">
-            <div class="font-bold">Select Questions (${d.questionIds.length} selected, Total Marks: ${d.totalMarks})</div>
-            ${approvedQs.map((q) => {
-              const checked = d.questionIds.includes(q.id);
-              return `
-                <label class="flex items-center justify-between p-2.5 rounded-xl border dark:border-slate-800 cursor-pointer">
-                  <div class="flex items-center gap-2.5">
-                    <input type="checkbox" ${checked ? "checked" : ""} onchange="toggleExamQuestion('${q.id}', ${q.marks || 1})" />
-                    <span><strong>${escapeHtml(q.title)}</strong>: ${escapeHtml(q.questionText?.slice(0, 75))}</span>
-                  </div>
-                  <span class="font-bold text-[#2563EB]">+${q.marks || 1}</span>
-                </label>
-              `;
-            }).join("") || `<p class="text-[#64748B]">No questions available yet.</p>`}
+
+          <div class="grid grid-cols-1 sm:grid-cols-4 gap-4">
+            <div>
+              <label class="font-bold">Duration (Minutes) *</label>
+              <input id="eb-duration" type="number" min="1" value="${Number(d.durationMinutes) || 60}" oninput="captureExamBuilderInputs()" onchange="captureExamBuilderInputs()" class="w-full mt-1 px-3 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700" />
+            </div>
+            <div>
+              <label class="font-bold">Passing Marks</label>
+              <input id="eb-passing" type="number" min="0" value="${Number(d.passingMarks) || 0}" oninput="captureExamBuilderInputs()" onchange="captureExamBuilderInputs()" class="w-full mt-1 px-3 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700" />
+            </div>
+            <div>
+              <label class="font-bold">Negative Marking</label>
+              <input id="eb-neg" type="number" min="0" step="0.25" value="${Number(d.negativeMarking) || 0}" oninput="captureExamBuilderInputs()" onchange="captureExamBuilderInputs()" class="w-full mt-1 px-3 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700" />
+            </div>
+            <div>
+              <label class="font-bold">Exam Status</label>
+              <select id="eb-status" onchange="captureExamBuilderInputs()" class="w-full mt-1 px-3 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700">
+                ${statuses.map((st) => `<option value="${st}" ${d.status === st ? "selected" : ""}>${st}</option>`).join("")}
+              </select>
+            </div>
           </div>
-          <div class="flex flex-wrap gap-3 pt-3">
-            <button type="button" onclick="saveBuiltExam('Draft')" class="px-5 py-2.5 rounded-xl border font-bold cursor-pointer">Save Draft</button>
+
+          <div>
+            <label class="font-bold">Exam Instructions</label>
+            <textarea id="eb-instructions" rows="2" oninput="captureExamBuilderInputs()" onchange="captureExamBuilderInputs()" class="w-full mt-1 px-3.5 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700">${escapeHtml(d.instructions || "")}</textarea>
+          </div>
+
+          <div class="space-y-3 pt-2 border-t border-[#E2E8F0] dark:border-slate-800">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div class="font-bold text-sm">
+                Select Questions: <span class="text-[#2563EB]">${d.questionIds.length} Selected</span> • Total Marks: <span class="text-[#16A36A]">${d.totalMarks}</span>
+              </div>
+              <input id="eb-q-search" type="text" value="${escapeHtml(state.examQuestionSearch)}" oninput="captureExamBuilderInputs(); renderCurrentRoute()" placeholder="Filter questions..." class="px-3 py-1.5 rounded-xl border dark:bg-slate-900 dark:border-slate-700 text-xs w-56" />
+            </div>
+            <div class="space-y-2 max-h-60 overflow-y-auto pr-1">
+              ${availableQs.map((q) => {
+                const checked = d.questionIds.includes(q.id);
+                return `
+                  <label class="flex items-center justify-between p-2.5 rounded-xl border ${checked ? "border-[#2563EB] bg-[#2563EB]/5" : "dark:border-slate-800"} cursor-pointer">
+                    <div class="flex items-center gap-2.5 min-w-0">
+                      <input type="checkbox" ${checked ? "checked" : ""} onchange="toggleExamQuestion('${q.id}')" />
+                      <span class="truncate"><strong>${escapeHtml(q.title || "Untitled")}</strong>: ${escapeHtml(q.questionText || "")}</span>
+                    </div>
+                    <span class="font-bold text-[#2563EB] shrink-0 ml-2">+${Number(q.marks || 1)} Marks</span>
+                  </label>
+                `;
+              }).join("") || `<p class="text-[#64748B] py-4 text-center">No matching questions found in Question Bank.</p>`}
+            </div>
+          </div>
+
+          <div class="flex flex-wrap gap-3 pt-3 border-t border-[#E2E8F0] dark:border-slate-800">
+            <button type="button" onclick="saveBuiltExam('Draft')" class="px-5 py-2.5 rounded-xl border font-bold cursor-pointer">Save as Draft</button>
             <button type="button" onclick="saveBuiltExam('Scheduled')" class="px-5 py-2.5 rounded-xl bg-[#E59A23] text-white font-bold cursor-pointer">Schedule Exam</button>
+            <button type="button" onclick="saveBuiltExam('Active')" class="px-5 py-2.5 rounded-xl bg-[#2563EB] text-white font-bold cursor-pointer">Save as Active</button>
             <button type="button" onclick="saveBuiltExam('Published')" class="px-5 py-2.5 rounded-xl bg-[#16A36A] text-white font-bold cursor-pointer">Publish Exam</button>
           </div>
         </div>
       `;
     }
 
-    window.toggleExamQuestion = (qId, marks) => {
+    window.toggleExamQuestion = (qId) => {
       captureExamBuilderInputs();
-      const idx = state.examDraft.questionIds.indexOf(qId);
+      const currentList = Array.from(new Set(state.examDraft.questionIds || []));
+      const idx = currentList.indexOf(qId);
       if (idx === -1) {
-        state.examDraft.questionIds.push(qId);
-        state.examDraft.totalMarks += Number(marks) || 1;
+        currentList.push(qId);
       } else {
-        state.examDraft.questionIds.splice(idx, 1);
-        state.examDraft.totalMarks = Math.max(0, state.examDraft.totalMarks - (Number(marks) || 1));
+        currentList.splice(idx, 1);
       }
+      state.examDraft.questionIds = currentList;
+      recalculateExamMarks();
+      state.examBuilderError = "";
       renderCurrentRoute();
     };
 
-    window.saveBuiltExam = async (status) => {
-      if (busyLocks.has("saveBuiltExam")) return;
+    function validateExamScheduleAndBuilder(targetStatus) {
       captureExamBuilderInputs();
-      const currentTitle = String(state.examDraft.title || "").trim();
-      if (!currentTitle) return showToast("Exam Title is required.", "danger");
-      if (status === "Published" && state.examDraft.questionIds.length === 0) {
-        return showToast("Select at least 1 question before publishing.", "danger");
+      recalculateExamMarks();
+      const d = state.examDraft;
+      const cleanTitle = String(d.title || "").trim();
+
+      if (!cleanTitle) {
+        return "Exam Title is required. Please enter a valid Exam Title.";
       }
+      if (!d.durationMinutes || Number(d.durationMinutes) <= 0) {
+        return "Exam Duration must be greater than 0 minutes.";
+      }
+      if (d.startDate && d.endDate) {
+        const startStr = `${d.startDate}T${d.startTime || "00:00"}`;
+        const endStr = `${d.endDate}T${d.endTime || "23:59"}`;
+        if (new Date(endStr).getTime() < new Date(startStr).getTime()) {
+          return "End Date/Time cannot be earlier than Start Date/Time.";
+        }
+      }
+      if (targetStatus === "Scheduled" && !d.startDate) {
+        return "Please select a Start Date to schedule the exam.";
+      }
+      if (["Published", "Active"].includes(targetStatus) && (!d.questionIds || d.questionIds.length === 0)) {
+        return "Please select at least 1 question before publishing or activating an exam.";
+      }
+      return "";
+    }
+
+    window.saveBuiltExam = async (requestedStatus) => {
+      if (busyLocks.has("saveBuiltExam")) return;
+      const finalStatus = requestedStatus || state.examDraft.status || "Published";
+      const validationErr = validateExamScheduleAndBuilder(finalStatus);
+      if (validationErr) {
+        state.examBuilderError = validationErr;
+        showToast(validationErr, "danger");
+        renderCurrentRoute();
+        return;
+      }
+
       busyLocks.add("saveBuiltExam");
+      state.examBuilderError = "";
       try {
+        const d = state.examDraft;
+        const uniqueQIds = Array.from(new Set(d.questionIds || []));
+        const loaderTitle = finalStatus === "Scheduled" ? "Scheduling Exam" : "Saving Exam";
+        const loaderMsg = finalStatus === "Scheduled" ? "Scheduling Exam in Firestore..." : "Saving Exam to Firestore...";
+
         await runFirebaseOperation(async () => {
+          const examPayload = {
+            title: d.title.trim(),
+            description: (d.description || "").trim(),
+            category: d.category || "Examination",
+            className: (d.className || "All").trim(),
+            subjectId: (d.subjectName || d.subjectId || "General").trim(),
+            subjectName: (d.subjectName || d.subjectId || "General").trim(),
+            chapterId: d.chapterId || "",
+            questionIds: uniqueQIds,
+            totalQuestions: uniqueQIds.length,
+            totalMarks: Number(d.totalMarks) || 0,
+            passingMarks: Number(d.passingMarks) || 0,
+            marksPerQuestion: Number(d.marksPerQuestion) || 1,
+            negativeMarking: Number(d.negativeMarking) || 0,
+            durationMinutes: Number(d.durationMinutes) || 60,
+            startDate: d.startDate || "",
+            startTime: d.startTime || "",
+            endDate: d.endDate || "",
+            endTime: d.endTime || "",
+            instructions: (d.instructions || "").trim(),
+            status: finalStatus,
+            maxAttempts: Number(d.maxAttempts) || 1,
+            updatedAt: serverTimestamp()
+          };
+
           const ref = await addDoc(collection(db, "exams"), {
-            ...state.examDraft,
-            title: currentTitle,
-            subjectName: state.examDraft.subjectId,
-            status,
+            ...examPayload,
             createdAt: serverTimestamp()
           });
-          await logAdminAction(`CREATE_EXAM_${status.toUpperCase()}`, "EXAMS", ref.id);
+
+          await logAdminAction(`SAVE_EXAM_${finalStatus.toUpperCase()}`, "EXAMS", ref.id, "SUCCESS", {
+            title: examPayload.title,
+            questions: uniqueQIds.length,
+            startDate: examPayload.startDate
+          });
+
           state.examDraft.title = "";
           state.examDraft.questionIds = [];
           state.examDraft.totalMarks = 0;
+
           await syncAllFirestoreCollections("Loading Exams...");
           navigateTo("exams");
-          showToast(`Exam saved as ${status}.`, "success");
-        }, { title: "Saving Exam", message: "Saving Data to Firestore..." });
+          showToast(`Exam "${examPayload.title}" saved with status: ${finalStatus}.`, "success");
+        }, {
+          title: loaderTitle,
+          message: loaderMsg,
+          onError: (_, mappedErr) => {
+            state.examBuilderError = mappedErr;
+          }
+        });
       } finally {
         busyLocks.delete("saveBuiltExam");
       }
@@ -2174,57 +2373,475 @@
       }
     };
 
+    function captureCertBuilderInputs() {
+      const cb = state.certBuilder;
+      const g = (id) => document.getElementById(id);
+      if (g("cb-search")) cb.searchQuery = g("cb-search").value;
+      if (g("cb-stu-name")) cb.studentName = g("cb-stu-name").value;
+      if (g("cb-title")) cb.certificateTitle = g("cb-title").value;
+      if (g("cb-type")) cb.certificateType = g("cb-type").value;
+      if (g("cb-course")) cb.courseOrExam = g("cb-course").value;
+      if (g("cb-desc")) cb.description = g("cb-desc").value;
+      if (g("cb-date")) cb.issueDate = g("cb-date").value;
+      if (g("cb-cert-id")) cb.certificateId = g("cb-cert-id").value;
+      if (g("cb-remarks")) cb.remarks = g("cb-remarks").value;
+      if (g("cb-verify-input")) state.verifyCertIdInput = g("cb-verify-input").value;
+    }
+
     function renderCertificatesModule(vp) {
+      const cb = state.certBuilder;
       const certs = state.collections.certificates;
+      const students = state.collections.users.filter((u) => u.role === "STUDENT");
+
       vp.innerHTML = `
-        <div class="flex items-center justify-between">
-          <div><h1 class="text-2xl font-extrabold">Certificates</h1><p class="text-xs text-[#64748B]">Issue certificates with unique Verification IDs.</p></div>
-          <button type="button" onclick="openIssueCertModal()" class="px-4 py-2 rounded-xl bg-[#2563EB] text-white text-xs font-bold cursor-pointer">+ Issue Certificate</button>
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 class="text-2xl font-extrabold">Certificate Management &amp; Verification</h1>
+            <p class="text-xs text-[#64748B]">Search Student Account ID, attach Admin Signature, preview A4 PDF, upload to Storage, and issue certificates.</p>
+          </div>
+          <button type="button" onclick="syncAllFirestoreCollections('Fetching Student Details...').then(renderCurrentRoute)" class="px-4 py-2 rounded-xl border text-xs font-bold cursor-pointer">Refresh Records</button>
         </div>
-        <div class="bg-white dark:bg-[#101B32] border border-[#E2E8F0] dark:border-slate-800 rounded-2xl p-5 shadow-sm">
-          ${renderSimpleTable(["Certificate ID", "Student Name", "Exam Name", "Marks"], certs.map((c) => [c.certificateId, c.studentName, c.examName, c.marks]), "No certificates issued yet.")}
+
+        <!-- 1. STUDENT ACCOUNT ID SEARCH & SELECTION + CERTIFICATE FORM -->
+        <div class="bg-white dark:bg-[#101B32] border border-[#E2E8F0] dark:border-slate-800 rounded-2xl p-6 shadow-sm space-y-5 text-xs">
+          <div class="grid grid-cols-1 lg:grid-cols-3 gap-4 items-end p-4 rounded-xl bg-[#F4F7FC] dark:bg-slate-900 border border-[#E2E8F0] dark:border-slate-800">
+            <div>
+              <label class="font-bold">Search Student Account ID *</label>
+              <div class="flex gap-2 mt-1">
+                <input id="cb-search" type="text" value="${escapeHtml(cb.searchQuery)}" oninput="captureCertBuilderInputs()" placeholder="Enter Student ID or UID..." class="w-full px-3 py-2 rounded-xl border bg-white dark:bg-slate-950 dark:border-slate-700" />
+                <button type="button" onclick="lookupStudentByAccountId()" class="px-4 py-2 rounded-xl bg-[#2563EB] text-white font-bold shrink-0 cursor-pointer">Find</button>
+              </div>
+            </div>
+            <div>
+              <label class="font-bold">Or Pick Registered Student</label>
+              <select id="cb-stu-select" onchange="selectStudentFromDropdown(this.value)" class="w-full mt-1 px-3 py-2 rounded-xl border bg-white dark:bg-slate-950 dark:border-slate-700">
+                <option value="">-- Select Student --</option>
+                ${students.map((s) => {
+                  const sid = s.studentId || s.id;
+                  const selected = cb.selectedStudentUid === s.id || cb.selectedStudentId === sid;
+                  return `<option value="${escapeHtml(s.id)}" ${selected ? "selected" : ""}>${escapeHtml(s.name || s.email)} (${escapeHtml(sid)})</option>`;
+                }).join("")}
+              </select>
+            </div>
+            <div>
+              <label class="font-bold">Admin Signature (PNG / JPG)</label>
+              <input id="cb-sig-file" type="file" accept="image/png,image/jpeg" onchange="handleAdminSignatureUpload(this)" class="w-full mt-1 px-3 py-1.5 rounded-xl border bg-white dark:bg-slate-950 dark:border-slate-700" />
+            </div>
+          </div>
+
+          ${cb.notFoundMessage ? `
+            <div class="p-3.5 rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800 text-[#DC4545] font-bold">
+              ${escapeHtml(cb.notFoundMessage)}
+            </div>
+          ` : ""}
+
+          ${cb.selectedStudentUid ? `
+            <div class="p-3.5 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <span class="font-bold text-[#16A36A]">Student Profile Loaded:</span>
+                <strong>${escapeHtml(cb.studentName)}</strong> • Account ID: <span class="font-mono font-bold">${escapeHtml(cb.selectedStudentId || cb.selectedStudentUid)}</span>
+              </div>
+              ${cb.signatureDataUrl ? `<img src="${cb.signatureDataUrl}" alt="Signature" class="h-9 object-contain bg-white px-2 py-1 rounded border" />` : `<span class="text-[#E59A23] font-semibold">No Signature Uploaded Yet</span>`}
+            </div>
+          ` : ""}
+
+          ${cb.formError ? `
+            <div class="p-3.5 rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800 text-[#DC4545] font-bold">
+              ${escapeHtml(cb.formError)}
+            </div>
+          ` : ""}
+
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div><label class="font-bold">Student Name *</label><input id="cb-stu-name" type="text" value="${escapeHtml(cb.studentName)}" oninput="captureCertBuilderInputs()" class="w-full mt-1 px-3.5 py-2.5 rounded-xl border dark:bg-slate-900 dark:border-slate-700" /></div>
+            <div><label class="font-bold">Certificate Title *</label><input id="cb-title" type="text" value="${escapeHtml(cb.certificateTitle)}" oninput="captureCertBuilderInputs()" class="w-full mt-1 px-3.5 py-2.5 rounded-xl border dark:bg-slate-900 dark:border-slate-700" /></div>
+            <div><label class="font-bold">Certificate Type *</label><input id="cb-type" type="text" value="${escapeHtml(cb.certificateType)}" oninput="captureCertBuilderInputs()" class="w-full mt-1 px-3.5 py-2.5 rounded-xl border dark:bg-slate-900 dark:border-slate-700" /></div>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div><label class="font-bold">Course / Exam Name *</label><input id="cb-course" type="text" value="${escapeHtml(cb.courseOrExam)}" oninput="captureCertBuilderInputs()" placeholder="e.g., Annual Science Exam" class="w-full mt-1 px-3.5 py-2.5 rounded-xl border dark:bg-slate-900 dark:border-slate-700" /></div>
+            <div><label class="font-bold">Issue Date *</label><input id="cb-date" type="date" value="${escapeHtml(cb.issueDate)}" oninput="captureCertBuilderInputs()" class="w-full mt-1 px-3.5 py-2.5 rounded-xl border dark:bg-slate-900 dark:border-slate-700" /></div>
+            <div><label class="font-bold">Certificate ID *</label><input id="cb-cert-id" type="text" value="${escapeHtml(cb.certificateId)}" oninput="captureCertBuilderInputs()" class="w-full mt-1 px-3.5 py-2.5 rounded-xl border font-mono dark:bg-slate-900 dark:border-slate-700" /></div>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div><label class="font-bold">Achievement / Description</label><textarea id="cb-desc" rows="2" oninput="captureCertBuilderInputs()" class="w-full mt-1 px-3.5 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700">${escapeHtml(cb.description)}</textarea></div>
+            <div><label class="font-bold">Optional Remarks</label><textarea id="cb-remarks" rows="2" oninput="captureCertBuilderInputs()" class="w-full mt-1 px-3.5 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700">${escapeHtml(cb.remarks)}</textarea></div>
+          </div>
+
+          <div class="flex flex-wrap gap-3 pt-2">
+            <button type="button" onclick="openCertificatePreviewModal()" class="px-5 py-2.5 rounded-xl border border-[#2563EB] text-[#2563EB] font-bold cursor-pointer">Preview Certificate</button>
+            <button id="approve-cert-btn" type="button" onclick="approveAndIssueCertificate()" class="px-6 py-2.5 rounded-xl bg-[#16A36A] hover:bg-emerald-700 text-white font-extrabold shadow cursor-pointer">Approve, Generate PDF &amp; Issue</button>
+          </div>
+        </div>
+
+        <!-- 2. CERTIFICATE VERIFICATION TOOL -->
+        <div class="bg-white dark:bg-[#101B32] border border-[#E2E8F0] dark:border-slate-800 rounded-2xl p-6 shadow-sm space-y-4 text-xs">
+          <h2 class="font-bold text-base">Certificate ID Verification</h2>
+          <div class="flex flex-wrap gap-2">
+            <input id="cb-verify-input" type="text" value="${escapeHtml(state.verifyCertIdInput)}" oninput="captureCertBuilderInputs()" placeholder="Enter Certificate ID (e.g., EXM-...)" class="px-3.5 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700 w-72 font-mono" />
+            <button type="button" onclick="verifyCertificateId()" class="px-5 py-2 rounded-xl bg-[#2563EB] text-white font-bold cursor-pointer">Verify Certificate</button>
+          </div>
+          ${state.verifyCertResult ? `
+            <div class="p-4 rounded-xl bg-[#F4F7FC] dark:bg-slate-900 border border-[#E2E8F0] dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div class="font-bold text-sm">Status: ${statusBadge(state.verifyCertResult.statusLabel)}</div>
+                ${state.verifyCertResult.record ? `<div class="text-[#64748B] mt-1">Student: <strong>${escapeHtml(state.verifyCertResult.record.studentName)}</strong> • Course/Exam: <strong>${escapeHtml(state.verifyCertResult.record.courseOrExam || state.verifyCertResult.record.examName || "-")}</strong> • Issued: ${escapeHtml(state.verifyCertResult.record.issueDate || "-")}</div>` : ""}
+              </div>
+            </div>
+          ` : ""}
+        </div>
+
+        <!-- 3. ISSUED CERTIFICATES TABLE -->
+        <div class="bg-white dark:bg-[#101B32] border border-[#E2E8F0] dark:border-slate-800 rounded-2xl p-5 shadow-sm overflow-x-auto">
+          <h2 class="font-bold text-base mb-3">Issued Certificates (${certs.length})</h2>
+          <table class="w-full text-left text-xs">
+            <thead>
+              <tr class="border-b dark:border-slate-800 text-[#64748B] uppercase">
+                <th class="py-3 px-3">Certificate ID</th>
+                <th class="py-3 px-3">Student</th>
+                <th class="py-3 px-3">Course / Exam</th>
+                <th class="py-3 px-3">Status</th>
+                <th class="py-3 px-3 text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y dark:divide-slate-800">
+              ${certs.length ? certs.map((c) => {
+                const isRevoked = c.status === "Revoked";
+                return `
+                  <tr>
+                    <td class="py-3 px-3 font-mono font-bold text-[#2563EB]">${escapeHtml(c.certificateId || c.id)}</td>
+                    <td class="py-3 px-3 font-bold">${escapeHtml(c.studentName || "-")}</td>
+                    <td class="py-3 px-3">${escapeHtml(c.courseOrExam || c.examName || "-")}</td>
+                    <td class="py-3 px-3">${statusBadge(isRevoked ? "Revoked" : "Valid")}</td>
+                    <td class="py-3 px-3 text-right space-x-1">
+                      <button type="button" onclick="downloadCertificatePDFRecord('${c.id}')" class="px-2.5 py-1 rounded bg-[#2563EB]/15 text-[#2563EB] font-bold cursor-pointer">Download PDF</button>
+                      ${!isRevoked ? `<button type="button" onclick="revokeCertificateRecord('${c.id}')" class="px-2.5 py-1 rounded bg-[#DC4545]/15 text-[#DC4545] font-bold cursor-pointer">Revoke</button>` : ""}
+                    </td>
+                  </tr>
+                `;
+              }).join("") : `<tr><td colspan="5" class="py-8 text-center text-[#64748B]">No certificates issued yet.</td></tr>`}
+            </tbody>
+          </table>
         </div>
       `;
     }
 
-    window.openIssueCertModal = () => {
-      openModal("Issue Certificate", `
-        <div class="space-y-3">
-          <div><label class="text-xs font-semibold">Student Name *</label><input id="cert-stu" class="w-full mt-1 px-3 py-2 rounded-lg border dark:bg-slate-900 dark:border-slate-700" /></div>
-          <div><label class="text-xs font-semibold">Exam Name *</label><input id="cert-exam" class="w-full mt-1 px-3 py-2 rounded-lg border dark:bg-slate-900 dark:border-slate-700" /></div>
-          <div><label class="text-xs font-semibold">Score / Grade *</label><input id="cert-marks" class="w-full mt-1 px-3 py-2 rounded-lg border dark:bg-slate-900 dark:border-slate-700" /></div>
+    window.lookupStudentByAccountId = async () => {
+      captureCertBuilderInputs();
+      const qVal = (state.certBuilder.searchQuery || "").trim();
+      if (!qVal) {
+        state.certBuilder.notFoundMessage = "Please enter a Student Account ID to search.";
+        renderCurrentRoute();
+        return;
+      }
+
+      await runFirebaseOperation(async () => {
+        if (!state.collections.users.length) {
+          await syncAllFirestoreCollections("Fetching Student Details...");
+        }
+        const matched = state.collections.users.find(
+          (u) => u.role === "STUDENT" && (
+            String(u.studentId || "").trim().toLowerCase() === qVal.toLowerCase()
+            || String(u.id || "").trim().toLowerCase() === qVal.toLowerCase()
+            || String(u.uid || "").trim().toLowerCase() === qVal.toLowerCase()
+          )
+        );
+        if (!matched) {
+          state.certBuilder.selectedStudentUid = "";
+          state.certBuilder.selectedStudentId = "";
+          state.certBuilder.notFoundMessage = `Student Not Found for Account ID "${qVal}".`;
+        } else {
+          state.certBuilder.notFoundMessage = "";
+          state.certBuilder.selectedStudentUid = matched.uid || matched.id;
+          state.certBuilder.selectedStudentId = matched.studentId || matched.id;
+          state.certBuilder.studentName = matched.name || matched.fullName || "";
+          if (matched.className && !state.certBuilder.courseOrExam) {
+            state.certBuilder.courseOrExam = `${matched.className} Assessment`;
+          }
+        }
+        renderCurrentRoute();
+      }, { title: "Searching Student", message: "Fetching Student Details..." });
+    };
+
+    window.selectStudentFromDropdown = (uidVal) => {
+      captureCertBuilderInputs();
+      if (!uidVal) {
+        state.certBuilder.selectedStudentUid = "";
+        state.certBuilder.selectedStudentId = "";
+        renderCurrentRoute();
+        return;
+      }
+      const matched = state.collections.users.find((u) => u.id === uidVal || u.uid === uidVal);
+      if (matched) {
+        state.certBuilder.notFoundMessage = "";
+        state.certBuilder.selectedStudentUid = matched.uid || matched.id;
+        state.certBuilder.selectedStudentId = matched.studentId || matched.id;
+        state.certBuilder.searchQuery = matched.studentId || matched.id;
+        state.certBuilder.studentName = matched.name || matched.fullName || "";
+      }
+      renderCurrentRoute();
+    };
+
+    window.handleAdminSignatureUpload = (input) => {
+      const file = input.files?.[0];
+      if (!file) return;
+      if (!["image/png", "image/jpeg", "image/jpg"].includes(file.type)) {
+        return showToast("Only PNG or JPG signature images are supported.", "danger");
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        state.certBuilder.signatureDataUrl = String(reader.result || "");
+        renderCurrentRoute();
+        showToast("Admin signature attached.", "success");
+      };
+      reader.readAsDataURL(file);
+    };
+
+    function buildA4LandscapeCertificatePdfDoc(certObj) {
+      const { jsPDF } = window.jspdf;
+      const pdf = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4" });
+      // Outer & Inner Borders
+      pdf.setDrawColor(37, 99, 235);
+      pdf.setLineWidth(2.5);
+      pdf.rect(10, 10, 277, 190);
+      pdf.setDrawColor(16, 27, 50);
+      pdf.setLineWidth(0.8);
+      pdf.rect(15, 15, 267, 180);
+
+      // Header Branding
+      pdf.setFont("helvetica", "bold");
+      pdf.setFontSize(12);
+      pdf.setTextColor(37, 99, 235);
+      pdf.text("EXAMORA ACADEMIC PORTAL", 148.5, 32, { align: "center" });
+
+      pdf.setFontSize(28);
+      pdf.setTextColor(16, 27, 50);
+      pdf.text(String(certObj.certificateTitle || "CERTIFICATE OF ACHIEVEMENT").toUpperCase(), 148.5, 52, { align: "center" });
+
+      pdf.setFont("helvetica", "normal");
+      pdf.setFontSize(12);
+      pdf.setTextColor(100, 116, 139);
+      pdf.text(`Type: ${certObj.certificateType || "Achievement"} • Issue Date: ${certObj.issueDate || ""}`, 148.5, 64, { align: "center" });
+
+      pdf.setFontSize(14);
+      pdf.setTextColor(30, 41, 59);
+      pdf.text("This certificate is proudly presented to", 148.5, 82, { align: "center" });
+
+      pdf.setFont("helvetica", "bold");
+      pdf.setFontSize(26);
+      pdf.setTextColor(37, 99, 235);
+      pdf.text(String(certObj.studentName || ""), 148.5, 98, { align: "center" });
+
+      pdf.setFont("helvetica", "normal");
+      pdf.setFontSize(14);
+      pdf.setTextColor(30, 41, 59);
+      pdf.text(`For: ${certObj.courseOrExam || ""}`, 148.5, 114, { align: "center" });
+
+      pdf.setFontSize(11);
+      pdf.setTextColor(71, 85, 105);
+      const wrappedDesc = pdf.splitTextToSize(String(certObj.description || ""), 210);
+      pdf.text(wrappedDesc, 148.5, 128, { align: "center" });
+
+      // Signature Block
+      if (certObj.signatureDataUrl) {
+        try {
+          const imgFormat = certObj.signatureDataUrl.includes("image/png") ? "PNG" : "JPEG";
+          pdf.addImage(certObj.signatureDataUrl, imgFormat, 205, 145, 42, 16);
+        } catch (e) {
+          console.warn("PDF signature embed warning:", e.message);
+        }
+      }
+      pdf.setDrawColor(148, 163, 184);
+      pdf.line(195, 163, 257, 163);
+      pdf.setFont("helvetica", "bold");
+      pdf.setFontSize(10);
+      pdf.setTextColor(16, 27, 50);
+      pdf.text("Authorized Signature • EXAMORA Admin", 226, 170, { align: "center" });
+
+      // Certificate ID & Footer
+      pdf.setFont("helvetica", "bold");
+      pdf.setFontSize(10);
+      pdf.setTextColor(37, 99, 235);
+      pdf.text(`Certificate ID: ${certObj.certificateId}`, 25, 168);
+      pdf.setFont("helvetica", "normal");
+      pdf.setFontSize(9);
+      pdf.setTextColor(100, 116, 139);
+      pdf.text(`Student Account ID: ${certObj.studentAccountId || certObj.studentUid || "-"}`, 25, 175);
+
+      return pdf;
+    }
+
+    window.openCertificatePreviewModal = () => {
+      captureCertBuilderInputs();
+      const cb = state.certBuilder;
+      if (!cb.studentName.trim() || !cb.certificateTitle.trim() || !cb.courseOrExam.trim()) {
+        return showToast("Please fill Student Name, Certificate Title, and Course/Exam Name first.", "danger");
+      }
+      openModal(
+        "Certificate Preview (A4 Landscape)",
+        `<div class="p-6 rounded-xl border-4 border-[#2563EB] bg-white text-[#1E293B] space-y-4 text-center">
+          <div class="text-xs font-extrabold tracking-widest text-[#2563EB] uppercase">EXAMORA</div>
+          <h2 class="text-2xl font-extrabold text-[#101B32]">${escapeHtml(cb.certificateTitle)}</h2>
+          <p class="text-xs text-[#64748B]">${escapeHtml(cb.certificateType)} • Issued: ${escapeHtml(cb.issueDate)}</p>
+          <p class="text-sm">Awarded to</p>
+          <div class="text-2xl font-extrabold text-[#2563EB]">${escapeHtml(cb.studentName)}</div>
+          <p class="text-sm font-semibold">${escapeHtml(cb.courseOrExam)}</p>
+          <p class="text-xs text-[#64748B] max-w-lg mx-auto">${escapeHtml(cb.description)}</p>
+          <div class="pt-4 flex items-end justify-between text-xs border-t border-slate-200">
+            <div class="text-left font-mono"><div>ID: <strong>${escapeHtml(cb.certificateId)}</strong></div><div>Student ID: ${escapeHtml(cb.selectedStudentId || "N/A")}</div></div>
+            <div class="text-right">
+              ${cb.signatureDataUrl ? `<img src="${cb.signatureDataUrl}" class="h-10 ml-auto mb-1 object-contain" />` : ""}
+              <div class="font-bold border-t border-slate-400 pt-1">Authorized Signature</div>
+            </div>
+          </div>
         </div>`,
-        `<button id="save-cert-btn" type="button" onclick="issueCertificate()" class="px-4 py-2 rounded-lg bg-[#2563EB] text-white text-xs font-bold cursor-pointer">Issue Certificate</button>`
+        `<button type="button" onclick="closeModal()" class="px-4 py-2 rounded-lg border text-xs font-bold cursor-pointer">Edit Details</button>
+         <button type="button" onclick="closeModal(); approveAndIssueCertificate()" class="px-5 py-2 rounded-lg bg-[#16A36A] text-white text-xs font-extrabold cursor-pointer">Approve &amp; Issue</button>`
       );
     };
 
-    window.issueCertificate = async () => {
-      if (busyLocks.has("issueCertificate")) return;
-      const studentName = document.getElementById("cert-stu").value.trim();
-      const examName = document.getElementById("cert-exam").value.trim();
-      const marks = document.getElementById("cert-marks").value.trim();
-      if (!studentName || !examName) return showToast("Student and Exam name required.", "danger");
-      busyLocks.add("issueCertificate");
+    window.approveAndIssueCertificate = async () => {
+      if (busyLocks.has("approveAndIssueCertificate")) return;
+      captureCertBuilderInputs();
+      const cb = state.certBuilder;
+
+      if (!cb.selectedStudentUid) {
+        cb.formError = "Please search and select a valid Student Account ID first.";
+        renderCurrentRoute();
+        return;
+      }
+      if (!cb.studentName.trim() || !cb.certificateTitle.trim() || !cb.courseOrExam.trim() || !cb.certificateId.trim()) {
+        cb.formError = "Student Name, Certificate Title, Course/Exam Name, and Certificate ID are mandatory.";
+        renderCurrentRoute();
+        return;
+      }
+
+      busyLocks.add("approveAndIssueCertificate");
+      cb.formError = "";
+      const btn = document.getElementById("approve-cert-btn");
+      if (btn) btn.disabled = true;
+
       try {
         await runFirebaseOperation(async () => {
-          const certificateId = "EXM-CERT-" + Math.random().toString(36).substring(2, 8).toUpperCase();
-          const ref = await addDoc(collection(db, "certificates"), {
-            certificateId,
-            studentName,
-            examName,
-            marks,
-            issueDate: new Date().toISOString().split("T")[0],
+          const certRecord = {
+            certificateId: cb.certificateId.trim(),
+            certificateTitle: cb.certificateTitle.trim(),
+            certificateType: cb.certificateType.trim(),
+            courseOrExam: cb.courseOrExam.trim(),
+            examName: cb.courseOrExam.trim(),
+            description: cb.description.trim(),
+            remarks: cb.remarks.trim(),
+            issueDate: cb.issueDate || new Date().toISOString().split("T")[0],
+            studentUid: cb.selectedStudentUid,
+            studentAccountId: cb.selectedStudentId || cb.selectedStudentUid,
+            studentId: cb.selectedStudentId || cb.selectedStudentUid,
+            studentName: cb.studentName.trim(),
+            hasSignature: Boolean(cb.signatureDataUrl),
+            status: "Valid",
+            approvedBy: state.user?.email || SUPER_ADMIN_EMAIL,
+            pdfUrl: "",
             createdAt: serverTimestamp()
+          };
+
+          // Generate PDF blob & upload to Firebase Storage (`certificates/<id>.pdf`)
+          const pdfDoc = buildA4LandscapeCertificatePdfDoc(certRecord);
+          const pdfBlob = pdfDoc.output("blob");
+          try {
+            const sRef = storageRef(storage, `certificates/${certRecord.certificateId}.pdf`);
+            await uploadBytes(sRef, pdfBlob, { contentType: "application/pdf" });
+            certRecord.pdfUrl = await getDownloadURL(sRef);
+          } catch (upErr) {
+            console.warn("Storage PDF upload warning:", upErr.message);
+          }
+
+          const ref = await addDoc(collection(db, "certificates"), certRecord);
+          await logAdminAction("APPROVE_ISSUE_CERTIFICATE", "CERTIFICATES", ref.id, "SUCCESS", {
+            certificateId: certRecord.certificateId,
+            studentUid: certRecord.studentUid
           });
-          await logAdminAction("ISSUE_CERTIFICATE", "CERTIFICATES", ref.id);
-          closeModal();
+
+          // Reset builder for next certificate while preserving uploaded signature
+          const keepSig = cb.signatureDataUrl;
+          state.certBuilder = {
+            searchQuery: "",
+            selectedStudentUid: "",
+            selectedStudentId: "",
+            studentName: "",
+            certificateTitle: "Certificate of Merit",
+            certificateType: "Examination Achievement",
+            courseOrExam: "",
+            description: "Awarded for outstanding academic performance and examination completion.",
+            issueDate: new Date().toISOString().split("T")[0],
+            certificateId: "EXM-" + Math.random().toString(36).substring(2, 8).toUpperCase(),
+            remarks: "",
+            signatureDataUrl: keepSig,
+            notFoundMessage: "",
+            formError: ""
+          };
+
           await syncAllFirestoreCollections("Loading Certificates...");
           renderCurrentRoute();
-          showToast("Certificate issued.", "success");
-        }, { title: "Issuing Certificate", message: "Saving Data to Firestore..." });
+          showToast("Certificate approved, PDF uploaded, and issued!", "success");
+        }, { title: "Generating Certificate", message: "Generating PDF & Uploading to Firebase..." });
       } finally {
-        busyLocks.delete("issueCertificate");
+        busyLocks.delete("approveAndIssueCertificate");
       }
+    };
+
+    window.downloadCertificatePDFRecord = (docId) => {
+      const c = state.collections.certificates.find((item) => item.id === docId);
+      if (!c) return;
+      if (c.pdfUrl) {
+        window.open(c.pdfUrl, "_blank", "noopener,noreferrer");
+        return;
+      }
+      const pdfDoc = buildA4LandscapeCertificatePdfDoc({
+        ...c,
+        signatureDataUrl: state.certBuilder.signatureDataUrl || ""
+      });
+      pdfDoc.save(`${c.certificateId || "certificate"}.pdf`);
+    };
+
+    window.revokeCertificateRecord = async (docId) => {
+      if (busyLocks.has("revoke_" + docId)) return;
+      if (!confirm("Revoke this certificate? It will immediately show as Revoked during verification.")) return;
+      busyLocks.add("revoke_" + docId);
+      try {
+        await runFirebaseOperation(async () => {
+          await updateDoc(doc(db, "certificates", docId), {
+            status: "Revoked",
+            revokedAt: serverTimestamp(),
+            revokedBy: state.user?.email || SUPER_ADMIN_EMAIL
+          });
+          await logAdminAction("REVOKE_CERTIFICATE", "CERTIFICATES", docId);
+          await syncAllFirestoreCollections("Updating Certificates...");
+          renderCurrentRoute();
+          showToast("Certificate revoked.", "warning");
+        }, { title: "Revoking Certificate", message: "Updating Certificate Status..." });
+      } finally {
+        busyLocks.delete("revoke_" + docId);
+      }
+    };
+
+    window.verifyCertificateId = async () => {
+      captureCertBuilderInputs();
+      const targetId = (state.verifyCertIdInput || "").trim();
+      if (!targetId) return showToast("Enter a Certificate ID to verify.", "danger");
+
+      await runFirebaseOperation(async () => {
+        await syncAllFirestoreCollections("Verifying Certificate...");
+        const found = state.collections.certificates.find(
+          (c) => String(c.certificateId || "").trim().toLowerCase() === targetId.toLowerCase()
+        );
+        if (!found) {
+          state.verifyCertResult = { statusLabel: "Not Found", record: null };
+        } else if (found.status === "Revoked") {
+          state.verifyCertResult = { statusLabel: "Revoked", record: found };
+        } else {
+          state.verifyCertResult = { statusLabel: "Valid", record: found };
+        }
+        renderCurrentRoute();
+      }, { title: "Verifying Certificate", message: "Checking Firestore Certificate Record..." });
     };
 
     function renderReportsModule(vp) {
@@ -2343,6 +2960,8 @@
         Scheduled: "bg-[#E59A23]/15 text-[#E59A23]",
         Draft: "bg-slate-200 dark:bg-slate-800 text-[#64748B]",
         Suspended: "bg-[#DC4545]/15 text-[#DC4545]",
+        Revoked: "bg-[#DC4545]/15 text-[#DC4545]",
+        Valid: "bg-[#16A36A]/15 text-[#16A36A]",
         DENIED: "bg-[#DC4545]/15 text-[#DC4545]"
       };
       const cls = map[status] || "bg-slate-100 dark:bg-slate-800 text-[#64748B]";
