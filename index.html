@@ -37,6 +37,7 @@
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
   <style>
     body { font-family: 'Inter', sans-serif; overflow-x: hidden; }
     .sidebar-scroll::-webkit-scrollbar { width: 5px; }
@@ -422,6 +423,7 @@
           contactEmail: "ehtesab019@gmail.com",
           passingPercentage: 40,
           maintenanceMode: false,
+          principalSignatureUrl: "",
           appVersion: "2.5.0-superadmin"
         }
       },
@@ -2224,31 +2226,478 @@
       `;
     }
 
+    function calculateGradeAndStatus(pct, passPct = 40) {
+      const p = Number(pct || 0);
+      const minPass = Number(passPct || 40);
+      let grade = "F";
+      if (p >= 90) grade = "A+";
+      else if (p >= 80) grade = "A";
+      else if (p >= 70) grade = "B+";
+      else if (p >= 60) grade = "B";
+      else if (p >= minPass) grade = "C";
+      return { grade, passed: p >= minPass, statusText: p >= minPass ? "PASS" : "FAIL" };
+    }
+
+    function generateAdminQrDataUrl(payloadText) {
+      return new Promise((resolve) => {
+        try {
+          if (!window.QRCode) return resolve("");
+          const holder = document.createElement("div");
+          holder.style.position = "fixed";
+          holder.style.left = "-9999px";
+          document.body.appendChild(holder);
+          new QRCode(holder, {
+            text: String(payloadText || "EXAMORA"),
+            width: 150,
+            height: 150,
+            correctLevel: QRCode.CorrectLevel.M
+          });
+          setTimeout(() => {
+            const canvas = holder.querySelector("canvas");
+            const img = holder.querySelector("img");
+            const out = canvas ? canvas.toDataURL("image/png") : (img && img.src ? img.src : "");
+            holder.remove();
+            resolve(out);
+          }, 80);
+        } catch {
+          resolve("");
+        }
+      });
+    }
+
     function renderResultsModule(vp) {
       const results = state.collections.results;
+      const publishedCount = results.filter((r) => r.published === true).length;
+      const certs = state.collections.certificates;
+      const revokedCount = certs.filter((c) => c.status === "Revoked").length;
+
       vp.innerHTML = `
-        <div class="flex items-center justify-between">
-          <div><h1 class="text-2xl font-extrabold">Results &amp; Evaluation</h1><p class="text-xs text-[#64748B]">Publish or unpublish student results.</p></div>
-          <button type="button" onclick="exportResultsCSV()" class="px-4 py-2 rounded-xl bg-[#2563EB] text-white text-xs font-bold cursor-pointer">Export CSV</button>
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 class="text-2xl font-extrabold">Results, Marksheets &amp; Verification Control</h1>
+            <p class="text-xs text-[#64748B]">Enter/edit subject-wise marks, preview before publishing, generate marksheet PDFs with QR codes, and verify by ID.</p>
+          </div>
+          <div class="flex flex-wrap gap-2">
+            <button type="button" onclick="openResultEntryModal(null)" class="px-4 py-2 rounded-xl bg-[#16A36A] text-white text-xs font-bold cursor-pointer">+ Enter / Edit Marks</button>
+            <button type="button" onclick="exportResultsCSV()" class="px-4 py-2 rounded-xl bg-[#2563EB] text-white text-xs font-bold cursor-pointer">Export CSV</button>
+          </div>
         </div>
+
+        <!-- Verification Overview Strip -->
+        <div class="grid grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
+          <div class="bg-white dark:bg-[#101B32] border border-[#E2E8F0] dark:border-slate-800 rounded-2xl p-4">
+            <div class="text-[#64748B]">Published Marksheets</div>
+            <div class="text-2xl font-extrabold text-[#16A36A] mt-1">${publishedCount}</div>
+          </div>
+          <div class="bg-white dark:bg-[#101B32] border border-[#E2E8F0] dark:border-slate-800 rounded-2xl p-4">
+            <div class="text-[#64748B]">Issued Certificates</div>
+            <div class="text-2xl font-extrabold text-[#2563EB] mt-1">${certs.length}</div>
+          </div>
+          <div class="bg-white dark:bg-[#101B32] border border-[#E2E8F0] dark:border-slate-800 rounded-2xl p-4">
+            <div class="text-[#64748B]">Total Verified Results</div>
+            <div class="text-2xl font-extrabold text-[#101B32] dark:text-white mt-1">${publishedCount}</div>
+          </div>
+          <div class="bg-white dark:bg-[#101B32] border border-[#E2E8F0] dark:border-slate-800 rounded-2xl p-4">
+            <div class="text-[#64748B]">Revoked Certificates</div>
+            <div class="text-2xl font-extrabold text-[#DC4545] mt-1">${revokedCount}</div>
+          </div>
+        </div>
+
+        <!-- Search Result by Verification ID -->
+        <div class="bg-white dark:bg-[#101B32] border border-[#E2E8F0] dark:border-slate-800 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div class="flex items-center gap-2 flex-1 min-w-[240px]">
+            <input id="res-verify-search" type="text" placeholder="Search by Verification ID or Student Name..." oninput="renderCurrentRoute()" class="w-full px-3.5 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700 font-mono" />
+          </div>
+          <span class="text-[#64748B]">Principal Signature URL: <strong>${escapeHtml(state.collections.settings.principalSignatureUrl ? "Configured" : "Not Set")}</strong></span>
+        </div>
+
         <div class="bg-white dark:bg-[#101B32] border border-[#E2E8F0] dark:border-slate-800 rounded-2xl p-5 shadow-sm overflow-x-auto">
           <table class="w-full text-left text-xs">
-            <thead><tr class="border-b dark:border-slate-800 text-[#64748B] uppercase"><th class="py-3 px-3">Student</th><th class="py-3 px-3">Exam</th><th class="py-3 px-3">Score</th><th class="py-3 px-3">Status</th><th class="py-3 px-3 text-right">Action</th></tr></thead>
+            <thead>
+              <tr class="border-b dark:border-slate-800 text-[#64748B] uppercase">
+                <th class="py-3 px-3">Student / Roll</th>
+                <th class="py-3 px-3">Exam / Class</th>
+                <th class="py-3 px-3">Score &amp; %</th>
+                <th class="py-3 px-3">Grade / Result</th>
+                <th class="py-3 px-3">Verification ID</th>
+                <th class="py-3 px-3">Publish State</th>
+                <th class="py-3 px-3 text-right">Actions</th>
+              </tr>
+            </thead>
             <tbody class="divide-y dark:divide-slate-800">
-              ${results.length ? results.map((r) => `
-                <tr>
-                  <td class="py-3 px-3 font-bold">${escapeHtml(r.studentName || r.studentId)}</td>
-                  <td class="py-3 px-3">${escapeHtml(r.examName || r.examId)}</td>
-                  <td class="py-3 px-3">${r.obtainedMarks}/${r.totalMarks} (${r.percentage}%)</td>
-                  <td class="py-3 px-3">${statusBadge(r.published ? "Published" : "Unpublished")}</td>
-                  <td class="py-3 px-3 text-right"><button type="button" onclick="toggleResultPublish('${r.id}', ${!r.published})" class="px-2.5 py-1 rounded bg-[#16A36A]/15 text-[#16A36A] font-bold cursor-pointer">${r.published ? "Unpublish" : "Publish"}</button></td>
-                </tr>
-              `).join("") : `<tr><td colspan="5" class="py-8 text-center text-[#64748B]">No result records yet.</td></tr>`}
+              ${(() => {
+                const qTerm = (document.getElementById("res-verify-search")?.value || "").trim().toLowerCase();
+                const filtered = results.filter((r) => {
+                  if (!qTerm) return true;
+                  const vid = String(r.verificationId || `RES-${r.id.slice(0, 8)}`).toLowerCase();
+                  return vid.includes(qTerm)
+                    || String(r.studentName || "").toLowerCase().includes(qTerm)
+                    || String(r.examName || "").toLowerCase().includes(qTerm);
+                });
+                if (!filtered.length) return `<tr><td colspan="7" class="py-8 text-center text-[#64748B]">No result records match.</td></tr>`;
+                return filtered.map((r) => {
+                  const tot = Number(r.totalMarks ?? r.totalQuestions ?? 0);
+                  const obt = Number(r.obtainedMarks ?? 0);
+                  const pct = r.percentage !== undefined ? Number(r.percentage) : (tot > 0 ? Number(((obt / tot) * 100).toFixed(1)) : 0);
+                  const info = calculateGradeAndStatus(pct, state.collections.settings.passingPercentage);
+                  const vid = r.verificationId || `RES-${r.id.slice(0, 8).toUpperCase()}`;
+                  return `
+                    <tr>
+                      <td class="py-3 px-3">
+                        <div class="font-bold">${escapeHtml(r.studentName || r.studentId || "-")}</div>
+                        <div class="text-[#64748B]">Roll: ${escapeHtml(r.rollNumber || "-")}</div>
+                      </td>
+                      <td class="py-3 px-3">
+                        <div class="font-semibold">${escapeHtml(r.examName || r.examId || "-")}</div>
+                        <div class="text-[#64748B]">Class: ${escapeHtml(r.className || "-")}</div>
+                      </td>
+                      <td class="py-3 px-3 font-bold">${obt}/${tot} (${pct}%)</td>
+                      <td class="py-3 px-3"><span class="font-bold text-[#2563EB]">${r.grade || info.grade}</span> • ${statusBadge(r.resultStatus || info.statusText)}</td>
+                      <td class="py-3 px-3 font-mono text-[11px]">${escapeHtml(vid)}</td>
+                      <td class="py-3 px-3">${statusBadge(r.published === true ? "Published" : "Unpublished")}</td>
+                      <td class="py-3 px-3 text-right space-x-1 whitespace-nowrap">
+                        <button type="button" onclick="openResultPreviewModal('${r.id}')" class="px-2 py-1 rounded bg-slate-200 dark:bg-slate-800 font-bold cursor-pointer">Preview</button>
+                        <button type="button" onclick="openResultEntryModal('${r.id}')" class="px-2 py-1 rounded bg-[#2563EB]/15 text-[#2563EB] font-bold cursor-pointer">Edit</button>
+                        <button type="button" onclick="toggleResultPublish('${r.id}', ${!(r.published === true)})" class="px-2 py-1 rounded bg-[#16A36A]/15 text-[#16A36A] font-bold cursor-pointer">${r.published === true ? "Unpublish" : "Publish"}</button>
+                        <button type="button" onclick="downloadMarksheetPDF('${r.id}')" class="px-2 py-1 rounded bg-[#101B32] text-white font-bold cursor-pointer">PDF</button>
+                      </td>
+                    </tr>
+                  `;
+                }).join("");
+              })()}
             </tbody>
           </table>
         </div>
       `;
     }
+
+    window.openResultEntryModal = (existingId = null) => {
+      const existing = existingId ? state.collections.results.find((r) => r.id === existingId) : null;
+      const students = state.collections.users.filter((u) => u.role === "STUDENT");
+      const rows = Array.isArray(existing?.subjectMarks) && existing.subjectMarks.length
+        ? existing.subjectMarks
+        : [{ subject: existing?.subjectName || "Subject 1", maxMarks: existing?.totalMarks || 100, marksObtained: existing?.obtainedMarks || 0 }];
+
+      openModal(
+        existing ? "Edit Student Result & Subject Marks" : "Student-wise & Subject-wise Marks Entry",
+        `<div id="rm-error" class="hidden mb-3 p-2.5 rounded-lg bg-red-50 text-[#DC4545] text-xs font-bold"></div>
+         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs mb-4">
+           <div>
+             <label class="font-bold">Select Student</label>
+             <select id="rm-stu-select" onchange="onResultStudentPicked(this.value)" class="w-full mt-1 px-3 py-2 rounded-lg border dark:bg-slate-900 dark:border-slate-700">
+               <option value="">-- Custom / Select Student --</option>
+               ${students.map((s) => `<option value="${escapeHtml(s.uid || s.id)}" ${existing?.studentUid === (s.uid || s.id) ? "selected" : ""}>${escapeHtml(s.name || s.email)} (${escapeHtml(s.studentId || s.id)})</option>`).join("")}
+             </select>
+           </div>
+           <div><label class="font-bold">Student Name *</label><input id="rm-stu-name" value="${escapeHtml(existing?.studentName || "")}" class="w-full mt-1 px-3 py-2 rounded-lg border dark:bg-slate-900 dark:border-slate-700" /></div>
+           <div><label class="font-bold">Roll Number</label><input id="rm-roll" value="${escapeHtml(existing?.rollNumber || "")}" class="w-full mt-1 px-3 py-2 rounded-lg border dark:bg-slate-900 dark:border-slate-700" /></div>
+           <div><label class="font-bold">Class</label><input id="rm-class" value="${escapeHtml(existing?.className || "")}" class="w-full mt-1 px-3 py-2 rounded-lg border dark:bg-slate-900 dark:border-slate-700" /></div>
+           <div><label class="font-bold">School Name</label><input id="rm-school" value="${escapeHtml(existing?.schoolName || state.collections.settings.websiteName || "EXAMORA")}" class="w-full mt-1 px-3 py-2 rounded-lg border dark:bg-slate-900 dark:border-slate-700" /></div>
+           <div><label class="font-bold">Exam Name *</label><input id="rm-exam" value="${escapeHtml(existing?.examName || "")}" class="w-full mt-1 px-3 py-2 rounded-lg border dark:bg-slate-900 dark:border-slate-700" /></div>
+         </div>
+         <div class="space-y-2 text-xs">
+           <div class="flex items-center justify-between">
+             <span class="font-bold">Subject-wise Marks</span>
+             <button type="button" onclick="addSubjectMarkRow()" class="px-2.5 py-1 rounded bg-[#2563EB] text-white font-bold cursor-pointer">+ Add Subject</button>
+           </div>
+           <div id="rm-sub-rows" class="space-y-2">
+             ${rows.map((item) => `
+               <div class="grid grid-cols-3 gap-2 rm-sub-row">
+                 <input placeholder="Subject" value="${escapeHtml(item.subject || "")}" class="rm-sub-name px-2.5 py-1.5 rounded border dark:bg-slate-900 dark:border-slate-700" />
+                 <input type="number" min="1" placeholder="Max Marks" value="${Number(item.maxMarks ?? 100)}" oninput="recalcResultModalSummary()" class="rm-sub-max px-2.5 py-1.5 rounded border dark:bg-slate-900 dark:border-slate-700" />
+                 <input type="number" min="0" step="0.5" placeholder="Obtained" value="${Number(item.marksObtained ?? 0)}" oninput="recalcResultModalSummary()" class="rm-sub-obt px-2.5 py-1.5 rounded border dark:bg-slate-900 dark:border-slate-700" />
+               </div>
+             `).join("")}
+           </div>
+           <div id="rm-calc-summary" class="p-3 rounded-xl bg-[#F4F7FC] dark:bg-slate-900 font-bold flex flex-wrap justify-between gap-2 mt-2"></div>
+         </div>`,
+        `<button type="button" onclick="closeModal()" class="px-4 py-2 rounded-lg border text-xs font-semibold cursor-pointer">Cancel</button>
+         <button id="save-rm-btn" type="button" onclick="saveStudentResultEntry(${existingId ? `'${existingId}'` : "null"})" class="px-5 py-2 rounded-lg bg-[#16A36A] text-white text-xs font-bold cursor-pointer">Save Result</button>`
+      );
+      setTimeout(recalcResultModalSummary, 40);
+    };
+
+    window.onResultStudentPicked = (uidVal) => {
+      const s = state.collections.users.find((u) => (u.uid || u.id) === uidVal);
+      if (!s) return;
+      if (document.getElementById("rm-stu-name")) document.getElementById("rm-stu-name").value = s.name || s.fullName || "";
+      if (document.getElementById("rm-roll")) document.getElementById("rm-roll").value = s.rollNumber || "";
+      if (document.getElementById("rm-class")) document.getElementById("rm-class").value = s.className || "";
+      if (document.getElementById("rm-school") && s.schoolName) document.getElementById("rm-school").value = s.schoolName;
+    };
+
+    window.addSubjectMarkRow = () => {
+      const box = document.getElementById("rm-sub-rows");
+      if (!box) return;
+      const div = document.createElement("div");
+      div.className = "grid grid-cols-3 gap-2 rm-sub-row";
+      div.innerHTML = `
+        <input placeholder="Subject" class="rm-sub-name px-2.5 py-1.5 rounded border dark:bg-slate-900 dark:border-slate-700" />
+        <input type="number" min="1" value="100" oninput="recalcResultModalSummary()" class="rm-sub-max px-2.5 py-1.5 rounded border dark:bg-slate-900 dark:border-slate-700" />
+        <input type="number" min="0" step="0.5" value="0" oninput="recalcResultModalSummary()" class="rm-sub-obt px-2.5 py-1.5 rounded border dark:bg-slate-900 dark:border-slate-700" />
+      `;
+      box.appendChild(div);
+      recalcResultModalSummary();
+    };
+
+    function collectModalSubjectMarks() {
+      const rows = Array.from(document.querySelectorAll("#rm-sub-rows .rm-sub-row"));
+      let totalMax = 0;
+      let totalObt = 0;
+      const subjectMarks = [];
+      rows.forEach((rEl, idx) => {
+        const sub = (rEl.querySelector(".rm-sub-name")?.value || "").trim() || `Subject ${idx + 1}`;
+        const maxM = Number(rEl.querySelector(".rm-sub-max")?.value || 0);
+        const obtM = Number(rEl.querySelector(".rm-sub-obt")?.value || 0);
+        totalMax += Math.max(0, maxM);
+        totalObt += Math.max(0, obtM);
+        subjectMarks.push({ subject: sub, maxMarks: maxM, marksObtained: obtM });
+      });
+      const pct = totalMax > 0 ? Number(((totalObt / totalMax) * 100).toFixed(1)) : 0;
+      const calc = calculateGradeAndStatus(pct, state.collections.settings.passingPercentage);
+      return { subjectMarks, totalMax, totalObt, pct, ...calc };
+    }
+
+    window.recalcResultModalSummary = () => {
+      const el = document.getElementById("rm-calc-summary");
+      if (!el) return;
+      const c = collectModalSubjectMarks();
+      el.innerHTML = `
+        <span>Total: ${c.totalObt} / ${c.totalMax}</span>
+        <span>Percentage: ${c.pct}%</span>
+        <span>Grade: ${c.grade}</span>
+        <span>Status: ${c.statusText}</span>
+      `;
+    };
+
+    window.saveStudentResultEntry = async (existingId = null) => {
+      if (busyLocks.has("saveStudentResultEntry")) return;
+      const stuName = (document.getElementById("rm-stu-name")?.value || "").trim();
+      const examName = (document.getElementById("rm-exam")?.value || "").trim();
+      const errEl = document.getElementById("rm-error");
+      if (!stuName || !examName) {
+        if (errEl) {
+          errEl.textContent = "Student Name and Exam Name are required.";
+          errEl.classList.remove("hidden");
+        }
+        return;
+      }
+
+      const selectedUid = document.getElementById("rm-stu-select")?.value || "";
+      const matchedStu = state.collections.users.find((u) => (u.uid || u.id) === selectedUid);
+      const calc = collectModalSubjectMarks();
+      const existing = existingId ? state.collections.results.find((r) => r.id === existingId) : null;
+
+      busyLocks.add("saveStudentResultEntry");
+      const btn = document.getElementById("save-rm-btn");
+      if (btn) btn.disabled = true;
+
+      try {
+        await runFirebaseOperation(async () => {
+          const payload = {
+            studentUid: matchedStu?.uid || matchedStu?.id || existing?.studentUid || "",
+            studentId: matchedStu?.studentId || existing?.studentId || "",
+            studentName: stuName,
+            rollNumber: (document.getElementById("rm-roll")?.value || "").trim(),
+            className: (document.getElementById("rm-class")?.value || "").trim(),
+            schoolName: (document.getElementById("rm-school")?.value || "").trim(),
+            examName,
+            subjectName: calc.subjectMarks.map((s) => s.subject).join(", "),
+            subjectMarks: calc.subjectMarks,
+            obtainedMarks: calc.totalObt,
+            totalMarks: calc.totalMax,
+            percentage: calc.pct,
+            grade: calc.grade,
+            resultStatus: calc.statusText,
+            verificationId: existing?.verificationId || ("MKS-" + Math.random().toString(36).substring(2, 8).toUpperCase()),
+            published: existing?.published === true ? true : false,
+            updatedAt: serverTimestamp()
+          };
+
+          if (existingId) {
+            await updateDoc(doc(db, "results", existingId), payload);
+            await logAdminAction("UPDATE_RESULT_MARKSHEET", "RESULTS", existingId);
+          } else {
+            const ref = await addDoc(collection(db, "results"), {
+              ...payload,
+              createdAt: serverTimestamp()
+            });
+            await logAdminAction("CREATE_RESULT_MARKSHEET", "RESULTS", ref.id);
+          }
+
+          closeModal();
+          await syncAllFirestoreCollections("Loading Results...");
+          renderCurrentRoute();
+          showToast("Result & marksheet saved. Preview before publishing.", "success");
+        }, { title: "Saving Result", message: "Saving Data to Firestore..." });
+      } finally {
+        busyLocks.delete("saveStudentResultEntry");
+      }
+    };
+
+    window.openResultPreviewModal = async (resultId) => {
+      const r = state.collections.results.find((item) => item.id === resultId);
+      if (!r) return;
+      const tot = Number(r.totalMarks ?? r.totalQuestions ?? 0);
+      const obt = Number(r.obtainedMarks ?? 0);
+      const pct = r.percentage !== undefined ? Number(r.percentage) : (tot > 0 ? Number(((obt / tot) * 100).toFixed(1)) : 0);
+      const info = calculateGradeAndStatus(pct, state.collections.settings.passingPercentage);
+      const vid = r.verificationId || `MKS-${r.id.slice(0, 8).toUpperCase()}`;
+      const verifyUrl = `${window.location.origin}/Examora/?verifyResult=${encodeURIComponent(vid)}&resultId=${encodeURIComponent(r.id)}`;
+      const qrUrl = await generateAdminQrDataUrl(JSON.stringify({
+        verifyUrl,
+        verificationId: vid,
+        studentName: r.studentName,
+        examName: r.examName,
+        obtainedMarks: obt,
+        totalMarks: tot,
+        percentage: pct,
+        published: r.published === true
+      }));
+      const sigUrl = state.collections.settings.principalSignatureUrl || "";
+
+      openModal(
+        "Marksheet & Result Preview",
+        `<div class="p-5 rounded-2xl border-2 border-[#101B32] bg-white text-[#1E293B] space-y-3 text-xs">
+          <div class="flex items-center justify-between border-b pb-2">
+            <div>
+              <div class="text-base font-extrabold text-[#101B32]">${escapeHtml(r.schoolName || state.collections.settings.websiteName || "EXAMORA")}</div>
+              <div class="text-[#2563EB] font-bold">OFFICIAL MARKSHEET • ${escapeHtml(r.examName || "")}</div>
+            </div>
+            ${statusBadge(r.published === true ? "Published" : "Unpublished")}
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <div><strong>Student:</strong> ${escapeHtml(r.studentName || "-")}</div>
+            <div><strong>Roll No:</strong> ${escapeHtml(r.rollNumber || "-")}</div>
+            <div><strong>Class:</strong> ${escapeHtml(r.className || "-")}</div>
+            <div><strong>Verification ID:</strong> <span class="font-mono">${escapeHtml(vid)}</span></div>
+          </div>
+          <div class="border rounded-xl overflow-hidden">
+            <table class="w-full text-left">
+              <thead class="bg-slate-100"><tr><th class="p-2">Subject</th><th class="p-2">Max</th><th class="p-2">Obtained</th></tr></thead>
+              <tbody class="divide-y">
+                ${Array.isArray(r.subjectMarks) && r.subjectMarks.length
+                  ? r.subjectMarks.map((sm) => `<tr><td class="p-2">${escapeHtml(sm.subject)}</td><td class="p-2">${sm.maxMarks}</td><td class="p-2 font-bold">${sm.marksObtained}</td></tr>`).join("")
+                  : `<tr><td class="p-2">${escapeHtml(r.subjectName || "Overall")}</td><td class="p-2">${tot}</td><td class="p-2 font-bold">${obt}</td></tr>`
+                }
+              </tbody>
+            </table>
+          </div>
+          <div class="flex flex-wrap items-center justify-between pt-2 font-bold">
+            <span>Total: ${obt}/${tot} (${pct}%)</span>
+            <span>Grade: ${r.grade || info.grade}</span>
+            <span>Status: ${r.resultStatus || info.statusText}</span>
+          </div>
+          <div class="flex items-end justify-between pt-3 border-t">
+            ${qrUrl ? `<img src="${qrUrl}" alt="QR" class="w-16 h-16 border rounded p-0.5" />` : `<span class="text-[11px] text-[#64748B]">QR: ${escapeHtml(verifyUrl)}</span>`}
+            <div class="text-right">
+              ${sigUrl ? `<img src="${escapeHtml(sigUrl)}" alt="Signature" class="h-9 ml-auto mb-1 object-contain" />` : ""}
+              <div class="border-t border-slate-400 pt-1 text-[11px]">Authorized Signature</div>
+            </div>
+          </div>
+        </div>`,
+        `<button type="button" onclick="window.print()" class="px-4 py-2 rounded-lg border text-xs font-bold cursor-pointer">Print</button>
+         <button type="button" onclick="downloadMarksheetPDF('${r.id}')" class="px-4 py-2 rounded-lg bg-[#2563EB] text-white text-xs font-bold cursor-pointer">Download PDF</button>
+         <button type="button" onclick="closeModal(); toggleResultPublish('${r.id}', ${!(r.published === true)})" class="px-4 py-2 rounded-lg bg-[#16A36A] text-white text-xs font-bold cursor-pointer">${r.published === true ? "Unpublish" : "Publish Result"}</button>`
+      );
+    };
+
+    window.downloadMarksheetPDF = async (resultId) => {
+      const r = state.collections.results.find((item) => item.id === resultId);
+      if (!r) return;
+      const { jsPDF } = window.jspdf;
+      const pdf = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4" });
+      const tot = Number(r.totalMarks ?? r.totalQuestions ?? 0);
+      const obt = Number(r.obtainedMarks ?? 0);
+      const pct = r.percentage !== undefined ? Number(r.percentage) : (tot > 0 ? Number(((obt / tot) * 100).toFixed(1)) : 0);
+      const info = calculateGradeAndStatus(pct, state.collections.settings.passingPercentage);
+      const vid = r.verificationId || `MKS-${r.id.slice(0, 8).toUpperCase()}`;
+      const verifyUrl = `${window.location.origin}/Examora/?verifyResult=${encodeURIComponent(vid)}&resultId=${encodeURIComponent(r.id)}`;
+      const qrUrl = await generateAdminQrDataUrl(JSON.stringify({
+        verifyUrl,
+        verificationId: vid,
+        studentName: r.studentName,
+        examName: r.examName,
+        obtainedMarks: obt,
+        totalMarks: tot,
+        percentage: pct,
+        published: r.published === true
+      }));
+      const sigUrl = state.collections.settings.principalSignatureUrl || "";
+
+      pdf.setFillColor(255, 255, 255);
+      pdf.rect(0, 0, 297, 210, "F");
+      pdf.setDrawColor(16, 27, 50);
+      pdf.setLineWidth(2.4);
+      pdf.rect(9, 9, 279, 192);
+      pdf.setDrawColor(229, 154, 35);
+      pdf.setLineWidth(0.9);
+      pdf.rect(12.5, 12.5, 272, 185);
+
+      pdf.setFillColor(16, 27, 50);
+      pdf.rect(13, 13, 271, 26, "F");
+      pdf.setFont("helvetica", "bold");
+      pdf.setFontSize(17);
+      pdf.setTextColor(255, 255, 255);
+      pdf.text(`${String(r.schoolName || state.collections.settings.websiteName || "EXAMORA").toUpperCase()} — STUDENT MARKSHEET`, 20, 25);
+      pdf.setFontSize(9.5);
+      pdf.setTextColor(229, 154, 35);
+      pdf.text(`Examination: ${r.examName || "Examination"}`, 20, 34);
+
+      pdf.setFontSize(10);
+      pdf.setTextColor(16, 27, 50);
+      pdf.text(`Student Name: ${r.studentName || "-"}`, 18, 48);
+      pdf.text(`Roll Number: ${r.rollNumber || "-"}`, 18, 55);
+      pdf.text(`Class: ${r.className || "-"}`, 18, 62);
+      pdf.text(`Verification ID: ${vid}`, 160, 48);
+      pdf.text(`Total: ${obt} / ${tot} (${pct}%)`, 160, 55);
+      pdf.text(`Grade: ${r.grade || info.grade}  |  Status: ${r.resultStatus || info.statusText}`, 160, 62);
+
+      const rows = Array.isArray(r.subjectMarks) && r.subjectMarks.length
+        ? r.subjectMarks
+        : [{ subject: r.subjectName || "Subject", maxMarks: tot, marksObtained: obt }];
+
+      let yPos = 74;
+      pdf.setFillColor(244, 247, 252);
+      pdf.rect(18, yPos, 215, 8, "F");
+      pdf.setFontSize(9.5);
+      pdf.text("Subject", 22, yPos + 5.5);
+      pdf.text("Maximum Marks", 120, yPos + 5.5);
+      pdf.text("Marks Obtained", 175, yPos + 5.5);
+      yPos += 8;
+
+      pdf.setFont("helvetica", "normal");
+      rows.slice(0, 7).forEach((sm) => {
+        pdf.rect(18, yPos, 215, 8);
+        pdf.text(String(sm.subject || ""), 22, yPos + 5.5);
+        pdf.text(String(sm.maxMarks ?? ""), 120, yPos + 5.5);
+        pdf.text(String(sm.marksObtained ?? ""), 175, yPos + 5.5);
+        yPos += 8;
+      });
+
+      if (qrUrl) {
+        try { pdf.addImage(qrUrl, "PNG", 244, 46, 34, 34); } catch {}
+      }
+      pdf.setFont("helvetica", "bold");
+      pdf.setFontSize(7.5);
+      pdf.text("Scan QR to Verify", 261, 84, { align: "center" });
+
+      if (sigUrl) {
+        try {
+          const fmt = sigUrl.toLowerCase().includes(".jpg") || sigUrl.toLowerCase().includes(".jpeg") ? "JPEG" : "PNG";
+          pdf.addImage(sigUrl, fmt, 200, 148, 42, 15);
+        } catch {}
+      }
+      pdf.line(195, 165, 265, 165);
+      pdf.setFontSize(9.5);
+      pdf.text("Authorized Signature", 230, 172, { align: "center" });
+      pdf.setFontSize(8);
+      pdf.setTextColor(100, 116, 139);
+      pdf.text(`Verify URL: ${verifyUrl}`, 18, 175);
+
+      pdf.save(`EXAMORA_Marksheet_${vid}.pdf`);
+      showToast("Marksheet PDF downloaded.", "success");
+    };
 
     window.toggleResultPublish = async (id, published) => {
       await runFirebaseOperation(async () => {
@@ -2889,41 +3338,75 @@
 
     function renderSettingsModule(vp) {
       const s = state.collections.settings;
+      const sigUrl = s.principalSignatureUrl || state.certBuilder?.signatureDataUrl || "";
       vp.innerHTML = `
-        <div><h1 class="text-2xl font-extrabold">Platform Settings</h1><p class="text-xs text-[#64748B]">Configure EXAMORA platform settings in Firestore.</p></div>
-        <form onsubmit="savePlatformSettings(event)" class="bg-white dark:bg-[#101B32] border border-[#E2E8F0] dark:border-slate-800 rounded-2xl p-6 shadow-sm space-y-4 text-xs">
+        <div><h1 class="text-2xl font-extrabold">Platform &amp; Signature Settings</h1><p class="text-xs text-[#64748B]">Super Admin control for School Settings and Principal Signature URL (GitHub Static Assets).</p></div>
+        <form onsubmit="savePlatformSettings(event)" class="bg-white dark:bg-[#101B32] border border-[#E2E8F0] dark:border-slate-800 rounded-2xl p-6 shadow-sm space-y-5 text-xs">
           <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <div><label class="font-bold">Website Name</label><input id="set-name" value="${escapeHtml(s.websiteName)}" class="w-full mt-1 px-3 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700" /></div>
+            <div><label class="font-bold">Website / School Name</label><input id="set-name" value="${escapeHtml(s.websiteName)}" class="w-full mt-1 px-3 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700" /></div>
             <div><label class="font-bold">Super Admin Email</label><input disabled value="${SUPER_ADMIN_EMAIL}" class="w-full mt-1 px-3 py-2 rounded-xl border bg-slate-100 dark:bg-slate-800 dark:border-slate-700" /></div>
             <div><label class="font-bold">Default Passing %</label><input id="set-pass" type="number" value="${s.passingPercentage}" class="w-full mt-1 px-3 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700" /></div>
           </div>
+
+          <div class="p-4 rounded-xl bg-[#F4F7FC] dark:bg-slate-900 border border-[#E2E8F0] dark:border-slate-800 space-y-3">
+            <div class="font-bold text-sm">Principal / Authorized Signature Management (No Firebase Storage)</div>
+            <div>
+              <label class="font-bold">Principal Signature Image URL (GitHub Repository Static Asset)</label>
+              <input id="set-sig-url" type="url" oninput="previewSettingsSignatureUrl(this.value)" value="${escapeHtml(sigUrl)}" placeholder="https://raw.githubusercontent.com/<user>/<repo>/main/assets/signature.png" class="w-full mt-1 px-3.5 py-2 rounded-xl border bg-white dark:bg-slate-950 dark:border-slate-700 font-mono" />
+            </div>
+            <div class="flex items-center gap-4">
+              <span class="text-[#64748B] font-semibold">Signature Preview:</span>
+              <div id="set-sig-preview-box" class="h-14 min-w-[140px] px-3 rounded-lg border border-dashed border-slate-400 bg-white flex items-center justify-center">
+                ${sigUrl ? `<img src="${escapeHtml(sigUrl)}" alt="Principal Signature" class="max-h-11 object-contain" />` : `<span class="text-[11px] text-[#64748B]">No Signature URL</span>`}
+              </div>
+            </div>
+          </div>
+
           <label class="flex items-center gap-2 font-bold text-[#DC4545] cursor-pointer">
             <input id="set-maint" type="checkbox" ${s.maintenanceMode ? "checked" : ""} /> Enable Maintenance Mode
           </label>
-          <button id="save-set-btn" type="submit" class="px-5 py-2.5 rounded-xl bg-[#2563EB] text-white font-bold cursor-pointer">Save Settings</button>
+          <button id="save-set-btn" type="submit" class="px-5 py-2.5 rounded-xl bg-[#2563EB] text-white font-bold cursor-pointer">Save Settings &amp; Signature</button>
         </form>
       `;
     }
 
+    window.previewSettingsSignatureUrl = (urlVal) => {
+      const box = document.getElementById("set-sig-preview-box");
+      if (!box) return;
+      const clean = (urlVal || "").trim();
+      box.innerHTML = clean
+        ? `<img src="${escapeHtml(clean)}" alt="Principal Signature Preview" class="max-h-11 object-contain" onerror="this.parentElement.innerHTML='<span class=\'text-[11px] text-[#DC4545]\'>Invalid Image URL</span>'" />`
+        : `<span class="text-[11px] text-[#64748B]">No Signature URL</span>`;
+    };
+
     window.savePlatformSettings = async (e) => {
       e.preventDefault();
       if (busyLocks.has("savePlatformSettings")) return;
+      if ((state.user?.email || "").trim().toLowerCase() !== SUPER_ADMIN_EMAIL) {
+        return showToast("Only Super Admin can update Signature and School Settings.", "danger");
+      }
       busyLocks.add("savePlatformSettings");
       const btn = document.getElementById("save-set-btn");
       if (btn) btn.disabled = true;
       try {
         await runFirebaseOperation(async () => {
+          const sigUrl = (document.getElementById("set-sig-url")?.value || "").trim();
           const payload = {
             websiteName: document.getElementById("set-name").value.trim(),
             passingPercentage: Number(document.getElementById("set-pass").value) || 40,
+            principalSignatureUrl: sigUrl,
             maintenanceMode: document.getElementById("set-maint").checked,
             updatedAt: serverTimestamp()
           };
           await setDoc(doc(db, "settings", "platform"), payload, { merge: true });
-          await logAdminAction("UPDATE_SETTINGS", "SETTINGS", "platform");
+          state.collections.settings = { ...state.collections.settings, ...payload };
+          if (sigUrl && state.certBuilder) {
+            state.certBuilder.signatureDataUrl = sigUrl;
+          }
+          await logAdminAction("UPDATE_SETTINGS_SIGNATURE", "SETTINGS", "platform");
           await syncAllFirestoreCollections("Reloading Settings...");
           renderCurrentRoute();
-          showToast("Settings saved to Firestore.", "success");
+          showToast("Settings & Signature saved to Firestore.", "success");
         }, { title: "Saving Settings", message: "Saving Data to Firestore..." });
       } finally {
         busyLocks.delete("savePlatformSettings");
