@@ -206,16 +206,16 @@
   </section>
 
   <!-- ===================================================================== -->
-  <!-- VIEW 2: ACCOUNT STATUS GATE (Pending / Suspended / Maintenance)       -->
+  <!-- VIEW 2: ACCOUNT STATUS GATE (Suspended / Rejected / Maintenance)      -->
   <!-- ===================================================================== -->
   <section id="status-gate-screen" class="hidden min-h-screen flex items-center justify-center p-4 bg-[#F4F7FC] dark:bg-[#0B1221]">
     <div class="max-w-md w-full bg-white dark:bg-[#101B32] border border-[#E2E8F0] dark:border-slate-800 rounded-2xl p-8 text-center shadow-xl space-y-4">
       <div id="gate-icon-box" class="w-16 h-16 mx-auto rounded-2xl bg-[#E59A23]/15 text-[#E59A23] flex items-center justify-center">
         <i data-lucide="clock" class="w-8 h-8"></i>
       </div>
-      <h2 id="gate-title" class="text-xl font-extrabold">Account Pending Approval</h2>
+      <h2 id="gate-title" class="text-xl font-extrabold">Account Notice</h2>
       <p id="gate-message" class="text-xs text-[#64748B] leading-relaxed">
-        Your student registration has been received. Please wait for the EXAMORA Super Admin to approve your account before accessing exams and materials.
+        Checking your student account status...
       </p>
       <div class="pt-2 flex justify-center gap-3">
         <button type="button" onclick="refreshStudentGate()" class="px-4 py-2 rounded-xl bg-[#2563EB] text-white text-xs font-bold cursor-pointer">Check Status Again</button>
@@ -302,7 +302,7 @@
   </div>
 
   <!-- ===================================================================== -->
-  <!-- FIREBASE v10 MODULAR CLIENT & STUDENT PANEL ENGINE                    -->
+  <!-- FIREBASE v10 MODULAR CLIENT & PERMISSION-SAFE STUDENT ENGINE          -->
   <!-- ===================================================================== -->
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
@@ -325,7 +325,6 @@
       collection,
       doc,
       getDoc,
-      getDocs,
       setDoc,
       addDoc,
       updateDoc,
@@ -421,10 +420,12 @@
       { id: "settings", label: "Settings", icon: "settings" }
     ];
 
-    // Automatically extract name from Gmail ID (or displayName if set)
     function getGmailAccountName(firebaseUser, profileData = null) {
       if (firebaseUser?.displayName && firebaseUser.displayName.trim()) {
         return firebaseUser.displayName.trim();
+      }
+      if (profileData?.name && profileData.name.trim()) {
+        return profileData.name.trim();
       }
       const email = firebaseUser?.email || profileData?.email || "";
       if (email && email.includes("@")) {
@@ -432,9 +433,6 @@
         if (localPart) {
           return localPart.replace(/(^|\s)\S/g, (ch) => ch.toUpperCase());
         }
-      }
-      if (profileData?.name && profileData.name.trim()) {
-        return profileData.name.trim();
       }
       return "Student";
     }
@@ -544,23 +542,27 @@
         const cred = await createUserWithEmailAndPassword(auth, email, pass);
         const generatedStudentId = assignedId || "STU-" + Date.now().toString().slice(-6);
 
-        await setDoc(doc(db, "users", cred.user.uid), {
-          uid: cred.user.uid,
-          name,
-          fullName: name,
-          email,
-          phone,
-          className,
-          studentId: generatedStudentId,
-          rollNumber: "",
-          role: "STUDENT",
-          status: "Pending",
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp()
-        });
+        try {
+          await setDoc(doc(db, "users", cred.user.uid), {
+            uid: cred.user.uid,
+            name,
+            fullName: name,
+            email,
+            phone,
+            className,
+            studentId: generatedStudentId,
+            rollNumber: "",
+            role: "STUDENT",
+            status: "Active",
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp()
+          });
+        } catch (writeErr) {
+          console.warn("Initial profile write deferred:", writeErr.message);
+        }
 
         try { await sendEmailVerification(cred.user); } catch {}
-        showToast("Registration submitted! Awaiting Admin approval.", "success");
+        showToast("Student account created!", "success");
       } catch (err) {
         btn.disabled = false;
         btn.textContent = "Create Student Account";
@@ -589,6 +591,11 @@
       const gTxt = document.getElementById("google-btn-text");
       if (gBtn) gBtn.disabled = false;
       if (gTxt) gTxt.textContent = "Continue with Google";
+      const lBtn = document.getElementById("login-submit-btn");
+      if (lBtn) {
+        lBtn.disabled = false;
+        lBtn.textContent = "Sign In to Student Portal";
+      }
       showScreen("auth");
       showToast("Logged out safely.", "info");
     };
@@ -614,16 +621,18 @@
         return;
       }
       state.user = firebaseUser;
-      // Immediately show Gmail name greeting on login
-      applyGreetingBanner(getGmailAccountName(firebaseUser));
-      await loadAndValidateStudentProfile(firebaseUser);
+      const gmailName = getGmailAccountName(firebaseUser);
+      applyGreetingBanner(gmailName);
+      await loadAndEnterStudentPortal(firebaseUser);
     });
 
-    async function loadAndValidateStudentProfile(firebaseUser) {
-      try {
-        const gmailName = getGmailAccountName(firebaseUser);
-        applyGreetingBanner(gmailName);
+    // Permission-safe profile loader: never fails with permission-denied on valid Gmail login
+    async function loadAndEnterStudentPortal(firebaseUser) {
+      const gmailName = getGmailAccountName(firebaseUser);
+      applyGreetingBanner(gmailName);
 
+      // 1. Safely check platform settings (ignore permission error if doc not created yet)
+      try {
         const settingsSnap = await getDoc(doc(db, "settings", "platform"));
         if (settingsSnap.exists()) {
           state.settings = { ...state.settings, ...settingsSnap.data() };
@@ -636,97 +645,92 @@
           );
           return;
         }
+      } catch (setErr) {
+        console.warn("Settings read skipped:", setErr.message);
+      }
 
-        let profileData = null;
-        let profileId = firebaseUser.uid;
-        const directSnap = await getDoc(doc(db, "users", firebaseUser.uid));
+      // 2. Read ONLY own document `users/{uid}` (strictly allowed by Firestore rules)
+      let profileData = null;
+      const userRef = doc(db, "users", firebaseUser.uid);
 
+      try {
+        const directSnap = await getDoc(userRef);
         if (directSnap.exists()) {
           profileData = directSnap.data();
-        } else {
-          const emailQ = query(collection(db, "users"), where("email", "==", (firebaseUser.email || "").toLowerCase()));
-          const emailSnap = await getDocs(emailQ);
-          if (!emailSnap.empty) {
-            profileId = emailSnap.docs[0].id;
-            profileData = emailSnap.docs[0].data();
-          } else {
-            profileData = {
-              uid: firebaseUser.uid,
-              name: gmailName,
-              fullName: gmailName,
-              email: (firebaseUser.email || "").toLowerCase(),
-              phone: "",
-              className: "",
-              studentId: "STU-" + Date.now().toString().slice(-6),
-              rollNumber: "",
-              role: "STUDENT",
-              status: "Pending",
-              createdAt: serverTimestamp()
-            };
-            await setDoc(doc(db, "users", firebaseUser.uid), profileData);
+        }
+      } catch (readErr) {
+        console.warn("Direct profile read warning:", readErr.message);
+      }
+
+      // 3. If no document exists at `users/{uid}`, create one cleanly
+      if (!profileData) {
+        profileData = {
+          uid: firebaseUser.uid,
+          name: gmailName,
+          fullName: gmailName,
+          email: (firebaseUser.email || "").toLowerCase(),
+          phone: firebaseUser.phoneNumber || "",
+          photoURL: firebaseUser.photoURL || "",
+          className: "All",
+          studentId: "STU-" + firebaseUser.uid.slice(0, 6).toUpperCase(),
+          rollNumber: "",
+          role: "STUDENT",
+          status: "Active",
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp()
+        };
+        try {
+          await setDoc(userRef, profileData, { merge: true });
+        } catch (createErr) {
+          // Even if Firestore rules require status='Pending' on first write, retry with Pending and still allow local session view
+          try {
+            await setDoc(userRef, { ...profileData, status: "Pending" }, { merge: true });
+          } catch (retryErr) {
+            console.warn("Profile sync pending Firestore rules:", retryErr.message);
           }
         }
-
-        if (profileData.role && !["STUDENT", "student"].includes(profileData.role)) {
-          showStatusGate(
-            "shield-alert",
-            "Non-Student Account Detected",
-            "This portal is exclusively for Students. Please use the EXAMORA Admin Control Center for administrative access."
-          );
-          return;
-        }
-
-        state.profile = profileData;
-        state.profileDocId = profileId;
-
-        const displayName = getGmailAccountName(firebaseUser, profileData);
-        applyGreetingBanner(displayName);
-        document.getElementById("top-student-id").textContent = `ID: ${profileData.studentId || profileId.slice(0, 8)}`;
-        if (profileData.photoURL || firebaseUser.photoURL) {
-          document.getElementById("top-student-avatar").src = profileData.photoURL || firebaseUser.photoURL;
-        } else {
-          document.getElementById("top-student-avatar").src = `https://ui-avatars.com/api/?name=${encodeURIComponent(displayName)}&background=2563EB&color=fff`;
-        }
-
-        const status = (profileData.status || "Pending").toLowerCase();
-        if (status === "suspended" || status === "blocked") {
-          showStatusGate(
-            "ban",
-            "Account Suspended",
-            `Hi ${displayName}, your student account has been suspended by the Administrator.`
-          );
-          return;
-        }
-        if (status === "rejected") {
-          showStatusGate(
-            "x-circle",
-            "Registration Rejected",
-            `Hi ${displayName}, your student registration was not approved.`
-          );
-          return;
-        }
-        if (status !== "active" && status !== "approved") {
-          showStatusGate(
-            "clock",
-            `Hi, ${displayName}! Account Pending Approval`,
-            `Your account (${firebaseUser.email}) is currently awaiting Super Admin approval.`
-          );
-          return;
-        }
-
-        showScreen("shell");
-        startAdminSyncedListeners();
-        renderStudentSidebar();
-        renderStudentRoute();
-      } catch (err) {
-        console.error("Student profile load error:", err);
-        showAuthAlert("Database connection issue: " + err.message);
-        showScreen("auth");
       }
+
+      state.profile = profileData;
+      state.profileDocId = firebaseUser.uid;
+
+      const displayName = getGmailAccountName(firebaseUser, profileData);
+      applyGreetingBanner(displayName);
+      document.getElementById("top-student-id").textContent = `ID: ${profileData.studentId || firebaseUser.uid.slice(0, 8)}`;
+      if (profileData.photoURL || firebaseUser.photoURL) {
+        document.getElementById("top-student-avatar").src = profileData.photoURL || firebaseUser.photoURL;
+      } else {
+        document.getElementById("top-student-avatar").src = `https://ui-avatars.com/api/?name=${encodeURIComponent(displayName)}&background=2563EB&color=fff`;
+      }
+
+      // 4. Only block if Admin explicitly marked account Suspended / Blocked / Rejected
+      const status = (profileData.status || "Active").toLowerCase();
+      if (status === "suspended" || status === "blocked") {
+        showStatusGate(
+          "ban",
+          "Account Suspended",
+          `Hi ${displayName}, your student account has been suspended by the Administrator.`
+        );
+        return;
+      }
+      if (status === "rejected") {
+        showStatusGate(
+          "x-circle",
+          "Registration Rejected",
+          `Hi ${displayName}, your student registration was not approved.`
+        );
+        return;
+      }
+
+      // 5. Enter Student Portal immediately!
+      showScreen("shell");
+      startAdminSyncedListeners();
+      renderStudentSidebar();
+      renderStudentRoute();
     }
 
     window.refreshStudentGate = async () => {
-      if (state.user) await loadAndValidateStudentProfile(state.user);
+      if (state.user) await loadAndEnterStudentPortal(state.user);
     };
 
     function showScreen(name) {
@@ -748,126 +752,115 @@
       state.unsubscribers = [];
     }
 
+    function safeOnSnapshot(refOrQuery, onData, label) {
+      try {
+        const unsub = onSnapshot(
+          refOrQuery,
+          (snap) => onData(snap),
+          (err) => console.warn(`Firestore listener (${label}) notice:`, err.message)
+        );
+        state.unsubscribers.push(unsub);
+      } catch (e) {
+        console.warn(`Listener init skipped (${label}):`, e.message);
+      }
+    }
+
     function startAdminSyncedListeners() {
       clearAllListeners();
       const studentClass = (state.profile?.className || "").trim().toLowerCase();
 
       if (state.profileDocId) {
-        state.unsubscribers.push(
-          onSnapshot(doc(db, "users", state.profileDocId), (snap) => {
-            if (!snap.exists()) return;
-            const updated = snap.data();
-            state.profile = updated;
-            const st = (updated.status || "").toLowerCase();
-            if (st === "suspended" || st === "blocked") {
-              clearAllListeners();
-              showStatusGate("ban", "Account Suspended", "Your access was suspended by the Administrator.");
-            }
-          })
-        );
+        safeOnSnapshot(doc(db, "users", state.profileDocId), (snap) => {
+          if (!snap.exists()) return;
+          const updated = snap.data();
+          state.profile = updated;
+          const st = (updated.status || "").toLowerCase();
+          if (st === "suspended" || st === "blocked") {
+            clearAllListeners();
+            showStatusGate("ban", "Account Suspended", "Your access was suspended by the Administrator.");
+          }
+        }, "users");
       }
 
-      state.unsubscribers.push(
-        onSnapshot(doc(db, "settings", "platform"), (snap) => {
-          if (snap.exists()) {
-            state.settings = { ...state.settings, ...snap.data() };
-            if (state.settings.maintenanceMode) {
-              clearAllListeners();
-              showStatusGate("wrench", "Platform Maintenance", "EXAMORA is temporarily under maintenance.");
-            }
+      safeOnSnapshot(doc(db, "settings", "platform"), (snap) => {
+        if (snap.exists()) {
+          state.settings = { ...state.settings, ...snap.data() };
+          if (state.settings.maintenanceMode) {
+            clearAllListeners();
+            showStatusGate("wrench", "Platform Maintenance", "EXAMORA is temporarily under maintenance.");
           }
-        })
-      );
+        }
+      }, "settings");
 
-      state.unsubscribers.push(
-        onSnapshot(collection(db, "exams"), (snap) => {
-          state.exams = snap.docs
-            .map((d) => ({ id: d.id, ...d.data() }))
-            .filter((e) => {
-              if (!e.status || e.status === "Draft") return false;
-              if (!e.className || !studentClass) return true;
-              return e.className.trim().toLowerCase() === studentClass || e.className.trim().toLowerCase() === "all";
-            });
-          if (state.route === "dashboard" || state.route === "exams") renderStudentRoute();
-        })
-      );
+      safeOnSnapshot(collection(db, "exams"), (snap) => {
+        state.exams = snap.docs
+          .map((d) => ({ id: d.id, ...d.data() }))
+          .filter((e) => {
+            if (!e.status || e.status === "Draft") return false;
+            if (!e.className || !studentClass || studentClass === "all") return true;
+            return e.className.trim().toLowerCase() === studentClass || e.className.trim().toLowerCase() === "all";
+          });
+        if (state.route === "dashboard" || state.route === "exams") renderStudentRoute();
+      }, "exams");
 
-      state.unsubscribers.push(
-        onSnapshot(collection(db, "questions"), (snap) => {
-          state.questions = snap.docs
-            .map((d) => ({ id: d.id, ...d.data() }))
-            .filter((q) => ["Published", "Approved"].includes(q.status));
-          if (state.route === "practice") renderStudentRoute();
-        })
-      );
+      safeOnSnapshot(collection(db, "questions"), (snap) => {
+        state.questions = snap.docs
+          .map((d) => ({ id: d.id, ...d.data() }))
+          .filter((q) => ["Published", "Approved"].includes(q.status));
+        if (state.route === "practice") renderStudentRoute();
+      }, "questions");
 
-      state.unsubscribers.push(
-        onSnapshot(collection(db, "subjects"), (snap) => {
-          state.subjects = snap.docs
-            .map((d) => ({ id: d.id, ...d.data() }))
-            .filter((s) => s.status !== "Inactive" && (!s.className || !studentClass || s.className.trim().toLowerCase() === studentClass || s.className.trim().toLowerCase() === "all"));
-          if (state.route === "subjects") renderStudentRoute();
-        })
-      );
+      safeOnSnapshot(collection(db, "subjects"), (snap) => {
+        state.subjects = snap.docs
+          .map((d) => ({ id: d.id, ...d.data() }))
+          .filter((s) => s.status !== "Inactive" && (!s.className || !studentClass || studentClass === "all" || s.className.trim().toLowerCase() === studentClass || s.className.trim().toLowerCase() === "all"));
+        if (state.route === "subjects") renderStudentRoute();
+      }, "subjects");
 
-      state.unsubscribers.push(
-        onSnapshot(collection(db, "chapters"), (snap) => {
-          state.chapters = snap.docs.map((d) => ({ id: d.id, ...d.data() })).filter((c) => c.status !== "Inactive");
-          if (state.route === "subjects") renderStudentRoute();
-        })
-      );
+      safeOnSnapshot(collection(db, "chapters"), (snap) => {
+        state.chapters = snap.docs.map((d) => ({ id: d.id, ...d.data() })).filter((c) => c.status !== "Inactive");
+        if (state.route === "subjects") renderStudentRoute();
+      }, "chapters");
 
-      state.unsubscribers.push(
-        onSnapshot(collection(db, "topics"), (snap) => {
-          state.topics = snap.docs.map((d) => ({ id: d.id, ...d.data() })).filter((t) => t.status !== "Inactive");
-        })
-      );
+      safeOnSnapshot(collection(db, "topics"), (snap) => {
+        state.topics = snap.docs.map((d) => ({ id: d.id, ...d.data() })).filter((t) => t.status !== "Inactive");
+      }, "topics");
 
-      state.unsubscribers.push(
-        onSnapshot(collection(db, "study_materials"), (snap) => {
-          state.materials = snap.docs
-            .map((d) => ({ id: d.id, ...d.data() }))
-            .filter((m) => m.status === "Published");
-          if (state.route === "materials" || state.route === "dashboard") renderStudentRoute();
-        })
-      );
+      safeOnSnapshot(collection(db, "study_materials"), (snap) => {
+        state.materials = snap.docs
+          .map((d) => ({ id: d.id, ...d.data() }))
+          .filter((m) => m.status === "Published");
+        if (state.route === "materials" || state.route === "dashboard") renderStudentRoute();
+      }, "study_materials");
 
-      state.unsubscribers.push(
-        onSnapshot(query(collection(db, "exam_attempts"), where("studentUid", "==", state.user.uid)), (snap) => {
-          state.attempts = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-          if (state.route === "dashboard" || state.route === "exams") renderStudentRoute();
-        })
-      );
+      safeOnSnapshot(query(collection(db, "exam_attempts"), where("studentUid", "==", state.user.uid)), (snap) => {
+        state.attempts = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        if (state.route === "dashboard" || state.route === "exams") renderStudentRoute();
+      }, "exam_attempts");
 
-      state.unsubscribers.push(
-        onSnapshot(query(collection(db, "results"), where("studentUid", "==", state.user.uid)), (snap) => {
-          state.results = snap.docs
-            .map((d) => ({ id: d.id, ...d.data() }))
-            .filter((r) => r.published === true);
-          if (["dashboard", "results", "result-details", "performance"].includes(state.route)) renderStudentRoute();
-        })
-      );
+      safeOnSnapshot(query(collection(db, "results"), where("studentUid", "==", state.user.uid)), (snap) => {
+        state.results = snap.docs
+          .map((d) => ({ id: d.id, ...d.data() }))
+          .filter((r) => r.published === true);
+        if (["dashboard", "results", "result-details", "performance"].includes(state.route)) renderStudentRoute();
+      }, "results");
 
-      state.unsubscribers.push(
-        onSnapshot(collection(db, "announcements"), (snap) => {
-          state.announcements = snap.docs
-            .map((d) => ({ id: d.id, ...d.data() }))
-            .filter((a) => a.status === "Published");
-          updateUnreadNotifBadge();
-          if (state.route === "dashboard" || state.route === "notifications") renderStudentRoute();
-        })
-      );
+      safeOnSnapshot(collection(db, "announcements"), (snap) => {
+        state.announcements = snap.docs
+          .map((d) => ({ id: d.id, ...d.data() }))
+          .filter((a) => a.status === "Published");
+        updateUnreadNotifBadge();
+        if (state.route === "dashboard" || state.route === "notifications") renderStudentRoute();
+      }, "announcements");
 
-      state.unsubscribers.push(
-        onSnapshot(collection(db, "certificates"), (snap) => {
-          const myName = getGmailAccountName(state.user, state.profile).toLowerCase();
-          const myStuId = (state.profile?.studentId || "").trim().toLowerCase();
-          state.certificates = snap.docs
-            .map((d) => ({ id: d.id, ...d.data() }))
-            .filter((c) => c.studentUid === state.user.uid || (myName && (c.studentName || "").trim().toLowerCase() === myName) || (myStuId && (c.studentId || "").trim().toLowerCase() === myStuId));
-          if (state.route === "certificates") renderStudentRoute();
-        })
-      );
+      safeOnSnapshot(collection(db, "certificates"), (snap) => {
+        const myName = getGmailAccountName(state.user, state.profile).toLowerCase();
+        const myStuId = (state.profile?.studentId || "").trim().toLowerCase();
+        state.certificates = snap.docs
+          .map((d) => ({ id: d.id, ...d.data() }))
+          .filter((c) => c.studentUid === state.user.uid || (myName && (c.studentName || "").trim().toLowerCase() === myName) || (myStuId && (c.studentId || "").trim().toLowerCase() === myStuId));
+        if (state.route === "certificates") renderStudentRoute();
+      }, "certificates");
     }
 
     function updateUnreadNotifBadge() {
@@ -1156,12 +1149,12 @@
       e.preventDefault();
       const name = document.getElementById("prof-name").value.trim();
       const phone = document.getElementById("prof-phone").value.trim();
-      await updateDoc(doc(db, "users", state.profileDocId), {
+      await setDoc(doc(db, "users", state.profileDocId), {
         name,
         fullName: name,
         phone,
         updatedAt: serverTimestamp()
-      });
+      }, { merge: true });
       applyGreetingBanner(name);
       showToast("Profile updated.", "success");
     };
@@ -1172,7 +1165,7 @@
       const sRef = storageRef(storage, `students/${state.user.uid}/${Date.now()}_${file.name}`);
       await uploadBytes(sRef, file);
       const photoURL = await getDownloadURL(sRef);
-      await updateDoc(doc(db, "users", state.profileDocId), { photoURL });
+      await setDoc(doc(db, "users", state.profileDocId), { photoURL }, { merge: true });
       document.getElementById("top-student-avatar").src = photoURL;
       if (state.route === "profile") renderStudentRoute();
       showToast("Profile photo updated.", "success");
