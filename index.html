@@ -1906,22 +1906,40 @@
       }, { title: "Updating Exam", message: "Updating Records in Firestore..." });
     };
 
+    function captureExamBuilderInputs() {
+      const d = state.examDraft;
+      const titleEl = document.getElementById("eb-title");
+      const classEl = document.getElementById("eb-class");
+      const subEl = document.getElementById("eb-subject");
+      const dateEl = document.getElementById("eb-start-date");
+      const durEl = document.getElementById("eb-duration");
+      if (titleEl) d.title = titleEl.value;
+      if (classEl) d.className = classEl.value;
+      if (subEl) d.subjectId = subEl.value;
+      if (dateEl) d.startDate = dateEl.value;
+      if (durEl) d.durationMinutes = Number(durEl.value) || 60;
+    }
+
     function renderExamBuilderModule(vp) {
       const d = state.examDraft;
       const approvedQs = state.collections.questions.filter((q) => q.status === "Approved" || q.status === "Published" || q.status === "Draft");
       vp.innerHTML = `
         <div class="flex items-center justify-between">
           <div>
-            <h1 class="text-2xl font-extrabold">Exam Builder</h1>
-            <p class="text-xs text-[#64748B]">Configure exam details, select questions, and publish to Firestore.</p>
+            <h1 class="text-2xl font-extrabold">Exam Builder &amp; Scheduler</h1>
+            <p class="text-xs text-[#64748B]">Configure exam details, schedule, select questions, and save/publish to Firestore.</p>
           </div>
           <button type="button" onclick="navigateTo('exams')" class="px-4 py-2 rounded-xl border text-xs font-semibold cursor-pointer">← Back to Exams</button>
         </div>
         <div class="bg-white dark:bg-[#101B32] border border-[#E2E8F0] dark:border-slate-800 rounded-2xl p-6 shadow-sm space-y-4 text-xs">
           <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <div><label class="font-bold">Exam Title *</label><input value="${escapeHtml(d.title)}" onchange="state.examDraft.title=this.value" class="w-full mt-1 px-3 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700" /></div>
-            <div><label class="font-bold">Class</label><input value="${escapeHtml(d.className)}" onchange="state.examDraft.className=this.value" class="w-full mt-1 px-3 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700" /></div>
-            <div><label class="font-bold">Subject</label><input value="${escapeHtml(d.subjectId)}" onchange="state.examDraft.subjectId=this.value" class="w-full mt-1 px-3 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700" /></div>
+            <div><label class="font-bold">Exam Title *</label><input id="eb-title" value="${escapeHtml(d.title)}" oninput="captureExamBuilderInputs()" onchange="captureExamBuilderInputs()" placeholder="Enter exam title..." class="w-full mt-1 px-3 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700" /></div>
+            <div><label class="font-bold">Class</label><input id="eb-class" value="${escapeHtml(d.className)}" oninput="captureExamBuilderInputs()" onchange="captureExamBuilderInputs()" placeholder="e.g., Class 12" class="w-full mt-1 px-3 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700" /></div>
+            <div><label class="font-bold">Subject</label><input id="eb-subject" value="${escapeHtml(d.subjectId)}" oninput="captureExamBuilderInputs()" onchange="captureExamBuilderInputs()" placeholder="e.g., Physics" class="w-full mt-1 px-3 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700" /></div>
+          </div>
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div><label class="font-bold">Schedule Date (Optional)</label><input id="eb-start-date" type="date" value="${escapeHtml(d.startDate || "")}" oninput="captureExamBuilderInputs()" onchange="captureExamBuilderInputs()" class="w-full mt-1 px-3 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700" /></div>
+            <div><label class="font-bold">Duration (Minutes)</label><input id="eb-duration" type="number" min="1" value="${Number(d.durationMinutes) || 60}" oninput="captureExamBuilderInputs()" onchange="captureExamBuilderInputs()" class="w-full mt-1 px-3 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700" /></div>
           </div>
           <div class="space-y-2 max-h-60 overflow-y-auto">
             <div class="font-bold">Select Questions (${d.questionIds.length} selected, Total Marks: ${d.totalMarks})</div>
@@ -1938,8 +1956,9 @@
               `;
             }).join("") || `<p class="text-[#64748B]">No questions available yet.</p>`}
           </div>
-          <div class="flex gap-3 pt-3">
+          <div class="flex flex-wrap gap-3 pt-3">
             <button type="button" onclick="saveBuiltExam('Draft')" class="px-5 py-2.5 rounded-xl border font-bold cursor-pointer">Save Draft</button>
+            <button type="button" onclick="saveBuiltExam('Scheduled')" class="px-5 py-2.5 rounded-xl bg-[#E59A23] text-white font-bold cursor-pointer">Schedule Exam</button>
             <button type="button" onclick="saveBuiltExam('Published')" class="px-5 py-2.5 rounded-xl bg-[#16A36A] text-white font-bold cursor-pointer">Publish Exam</button>
           </div>
         </div>
@@ -1947,6 +1966,7 @@
     }
 
     window.toggleExamQuestion = (qId, marks) => {
+      captureExamBuilderInputs();
       const idx = state.examDraft.questionIds.indexOf(qId);
       if (idx === -1) {
         state.examDraft.questionIds.push(qId);
@@ -1960,7 +1980,9 @@
 
     window.saveBuiltExam = async (status) => {
       if (busyLocks.has("saveBuiltExam")) return;
-      if (!state.examDraft.title.trim()) return showToast("Exam Title is required.", "danger");
+      captureExamBuilderInputs();
+      const currentTitle = String(state.examDraft.title || "").trim();
+      if (!currentTitle) return showToast("Exam Title is required.", "danger");
       if (status === "Published" && state.examDraft.questionIds.length === 0) {
         return showToast("Select at least 1 question before publishing.", "danger");
       }
@@ -1969,11 +1991,15 @@
         await runFirebaseOperation(async () => {
           const ref = await addDoc(collection(db, "exams"), {
             ...state.examDraft,
+            title: currentTitle,
             subjectName: state.examDraft.subjectId,
             status,
             createdAt: serverTimestamp()
           });
           await logAdminAction(`CREATE_EXAM_${status.toUpperCase()}`, "EXAMS", ref.id);
+          state.examDraft.title = "";
+          state.examDraft.questionIds = [];
+          state.examDraft.totalMarks = 0;
           await syncAllFirestoreCollections("Loading Exams...");
           navigateTo("exams");
           showToast(`Exam saved as ${status}.`, "success");
