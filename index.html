@@ -127,7 +127,7 @@
         </div>
       </div>
 
-      <button id="google-login-btn" type="button" onclick="handleGoogleSuperAdminLogin()" class="w-full py-3.5 px-4 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white font-semibold text-sm shadow-lg shadow-blue-600/25 flex items-center justify-center gap-3 transition cursor-pointer">
+      <button id="google-login-btn" type="button" onclick="triggerSuperAdminGoogleLogin()" class="w-full py-3.5 px-4 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white font-semibold text-sm shadow-lg shadow-blue-600/25 flex items-center justify-center gap-3 transition cursor-pointer">
         <svg class="w-5 h-5 bg-white rounded-full p-0.5" viewBox="0 0 24 24">
           <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"/>
           <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"/>
@@ -246,7 +246,19 @@
   <!-- ===================================================================== -->
   <!-- FIREBASE v10 MODULAR ENGINE + LOADING SYSTEM + 4-STEP QUESTION FIX  -->
   <!-- ===================================================================== -->
-  <script type="module">
+  <script>
+  window.__pendingGoogleLoginClick = false;
+  window.triggerSuperAdminGoogleLogin = function () {
+    if (typeof window.handleGoogleSuperAdminLogin === "function") {
+      window.handleGoogleSuperAdminLogin();
+    } else {
+      window.__pendingGoogleLoginClick = true;
+      var lbl = document.getElementById("login-btn-label");
+      if (lbl) lbl.textContent = "Initializing Google Sign-In...";
+    }
+  };
+</script>
+<script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
     import {
       getAuth,
@@ -4474,6 +4486,25 @@
       document.getElementById("toast-container").appendChild(el);
       setTimeout(() => el.remove(), 3800);
     };
+
+    window.addEventListener("pageshow", () => {
+      isGoogleLoginBusy = false;
+      authorizingUidInFlight = null;
+      const btn = document.getElementById("google-login-btn");
+      const btnLabel = document.getElementById("login-btn-label");
+      if (btn) btn.disabled = false;
+      if (btnLabel) btnLabel.textContent = "Continue with Google";
+      hideGlobalLoader(true);
+    });
+
+    if (window.__pendingGoogleLoginClick) {
+      window.__pendingGoogleLoginClick = false;
+      setTimeout(() => {
+        if (typeof window.handleGoogleSuperAdminLogin === "function") {
+          window.handleGoogleSuperAdminLogin();
+        }
+      }, 20);
+    }
 
     if (localStorage.getItem("examora_theme") === "dark") {
       document.documentElement.classList.add("dark");
