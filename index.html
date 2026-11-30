@@ -127,7 +127,28 @@
         </div>
       </div>
 
-      <button id="google-login-btn" type="button" onclick="handleGoogleSuperAdminLogin()" class="w-full py-3.5 px-4 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white font-semibold text-sm shadow-lg shadow-blue-600/25 flex items-center justify-center gap-3 transition cursor-pointer">
+      <form id="admin-email-login-form" onsubmit="handleAdminEmailPasswordLogin(event)" class="space-y-3.5 mb-4 text-xs">
+        <div>
+          <label class="font-bold text-[#1E293B] dark:text-slate-200">Super Admin Email *</label>
+          <input id="admin-login-email" type="email" required value="ehtesab019@gmail.com" placeholder="ehtesab019@gmail.com" class="w-full mt-1 px-3.5 py-2.5 rounded-xl bg-[#F4F7FC] dark:bg-slate-900 border border-[#E2E8F0] dark:border-slate-700 focus:outline-none focus:border-[#2563EB]" />
+        </div>
+        <div>
+          <label class="font-bold text-[#1E293B] dark:text-slate-200">Password *</label>
+          <input id="admin-login-password" type="password" required placeholder="••••••••" class="w-full mt-1 px-3.5 py-2.5 rounded-xl bg-[#F4F7FC] dark:bg-slate-900 border border-[#E2E8F0] dark:border-slate-700 focus:outline-none focus:border-[#2563EB]" />
+        </div>
+        <button id="email-login-btn" type="submit" class="w-full py-3 px-4 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white font-bold text-sm shadow-lg shadow-blue-600/25 flex items-center justify-center gap-2 transition cursor-pointer">
+          <i data-lucide="log-in" class="w-4 h-4"></i>
+          <span id="email-login-btn-label">Login to Admin Panel</span>
+        </button>
+      </form>
+
+      <div class="relative flex py-1 mb-4 items-center text-xs text-[#64748B]">
+        <div class="flex-grow border-t border-[#E2E8F0] dark:border-slate-800"></div>
+        <span class="flex-shrink mx-3 text-[11px]">OR</span>
+        <div class="flex-grow border-t border-[#E2E8F0] dark:border-slate-800"></div>
+      </div>
+
+      <button id="google-login-btn" type="button" onclick="handleGoogleSuperAdminLogin()" class="w-full py-3 px-4 rounded-xl border border-[#E2E8F0] dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-[#1E293B] dark:text-white font-semibold text-xs flex items-center justify-center gap-3 transition cursor-pointer">
         <svg class="w-5 h-5 bg-white rounded-full p-0.5" viewBox="0 0 24 24">
           <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"/>
           <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"/>
@@ -250,6 +271,7 @@
     import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
     import {
       getAuth,
+      signInWithEmailAndPassword,
       GoogleAuthProvider,
       signInWithPopup,
       signInWithRedirect,
@@ -357,6 +379,12 @@
 
     function mapFirestoreError(err) {
       const code = err?.code || "";
+      if (code === "auth/invalid-credential" || code === "auth/wrong-password" || code === "auth/user-not-found") {
+        return "Invalid Email or Password. Please check your credentials and try again.";
+      }
+      if (code === "auth/too-many-requests") {
+        return "Too many failed login attempts. Please wait a moment and try again.";
+      }
       if (code === "auth/unauthorized-domain") return "Auth Domain Not Authorized: Add your website domain in Firebase Console -> Authentication -> Settings -> Authorized domains.";
       if (code === "auth/popup-blocked") return "Popup Blocked: Browser blocked the Google Sign-In popup. Please allow popups or try again.";
       if (code === "auth/network-request-failed") return "Network Error: Check your internet connection and try again.";
@@ -519,6 +547,61 @@
     // =========================================================================
     // 3. SUPER ADMIN AUTHENTICATION & AUTHORIZATION
     // =========================================================================
+    let isAdminLoginInProgress = false;
+
+    window.handleAdminEmailPasswordLogin = async (event) => {
+      if (event && typeof event.preventDefault === "function") event.preventDefault();
+      const errorBox = document.getElementById("login-error-box");
+      const errorText = document.getElementById("login-error-text");
+      const emailEl = document.getElementById("admin-login-email");
+      const passEl = document.getElementById("admin-login-password");
+      const btn = document.getElementById("email-login-btn");
+      const btnLabel = document.getElementById("email-login-btn-label");
+
+      if (isAdminLoginInProgress) return;
+      const email = (emailEl?.value || "").trim().toLowerCase();
+      const password = passEl?.value || "";
+
+      if (errorBox) errorBox.classList.add("hidden");
+      if (!email || !password) {
+        if (errorText && errorBox) {
+          errorText.textContent = "Please enter both Admin Email and Password.";
+          errorBox.classList.remove("hidden");
+        }
+        return;
+      }
+
+      if (email !== SUPER_ADMIN_EMAIL) {
+        if (errorText && errorBox) {
+          errorText.textContent = "Access Denied. Only the authorized Super Admin account is allowed.";
+          errorBox.classList.remove("hidden");
+        }
+        return;
+      }
+
+      isAdminLoginInProgress = true;
+      if (btn) btn.disabled = true;
+      if (btnLabel) btnLabel.textContent = "Signing in...";
+      showGlobalLoader("Authenticating Admin", "Verifying Email & Password with Firebase Auth...");
+
+      try {
+        const cred = await signInWithEmailAndPassword(auth, email, password);
+        await authorizeAdminUser(cred.user);
+      } catch (err) {
+        const msg = mapFirestoreError(err);
+        if (errorText && errorBox) {
+          errorText.textContent = msg;
+          errorBox.classList.remove("hidden");
+        }
+        showToast(msg, "danger");
+      } finally {
+        isAdminLoginInProgress = false;
+        if (btn) btn.disabled = false;
+        if (btnLabel) btnLabel.textContent = "Login to Admin Panel";
+        hideGlobalLoader(true);
+      }
+    };
+
     window.handleGoogleSuperAdminLogin = async () => {
       const errorBox = document.getElementById("login-error-box");
       const errorText = document.getElementById("login-error-text");
