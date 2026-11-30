@@ -423,6 +423,7 @@
         notifications: [],
         certificates: [],
         admin_logs: [],
+        import_history: [],
         settings: {
           websiteName: "EXAMORA",
           websiteDescription: "Enterprise Examination & Assessment Management Platform",
@@ -476,7 +477,7 @@
         certificateTitle: "Certificate of Achievement",
         certificateType: "Certificate of Achievement",
         courseOrExam: "",
-        description: "Awarded for dedicated effort, academic commitment, and successful completion.",
+        description: "Awarded based on student academic performance and examination achievement.",
         issueDate: new Date().toISOString().split("T")[0],
         certificateId: "EXM-" + Math.random().toString(36).substring(2, 8).toUpperCase(),
         remarks: "",
@@ -496,6 +497,7 @@
       { id: "questions", label: "Question Bank", path: "/admin/questions", icon: "help-circle" },
       { id: "questions-create", label: "Create Question", path: "/admin/questions/create", icon: "file-plus-2" },
       { id: "ai-generator", label: "AI Question Generator", path: "/admin/ai-generator", icon: "sparkles" },
+      { id: "ai-json-manager", label: "AI Question & JSON Manager", path: "/admin/ai-json-manager", icon: "file-json-2" },
       { id: "subjects", label: "Subjects & Chapters", path: "/admin/subjects", icon: "book-open" },
       { id: "exams", label: "Exam Management", path: "/admin/exams", icon: "clipboard-list" },
       { id: "exams-create", label: "Create Exam Builder", path: "/admin/exams/create", icon: "file-check-2" },
@@ -638,7 +640,7 @@
         const colNames = [
           "users", "subjects", "chapters", "topics", "questions",
           "exams", "exam_attempts", "results", "study_materials",
-          "announcements", "notifications", "certificates", "admin_logs"
+          "announcements", "notifications", "certificates", "admin_logs", "import_history"
         ];
 
         await Promise.all(
@@ -791,6 +793,7 @@
         case "questions": renderQuestionBankModule(vp); break;
         case "questions-create": renderCreateQuestion4StepModule(vp); break;
         case "ai-generator": renderAIGeneratorModule(vp); break;
+        case "ai-json-manager": renderAIQuestionJsonManagerModule(vp); break;
         case "subjects": renderSubjectsChaptersModule(vp); break;
         case "exams": renderExamsModule(vp); break;
         case "exams-create": renderExamBuilderModule(vp); break;
@@ -2276,70 +2279,29 @@
 
     function generateAdminQrDataUrl(payloadText) {
       return new Promise((resolve) => {
-        const textVal = String(payloadText || "EXAMORA");
         try {
-          if (window.QRCode) {
-            const holder = document.createElement("div");
-            holder.style.position = "fixed";
-            holder.style.left = "-9999px";
-            document.body.appendChild(holder);
-            new QRCode(holder, {
-              text: textVal,
-              width: 150,
-              height: 150,
-              correctLevel: QRCode.CorrectLevel.M
-            });
-            setTimeout(() => {
-              const canvas = holder.querySelector("canvas");
-              const img = holder.querySelector("img");
-              let out = canvas ? canvas.toDataURL("image/png") : (img && img.src ? img.src : "");
-              holder.remove();
-              if (out) return resolve(out);
-              resolve(buildDeterministicMatrixQrDataUrl(textVal));
-            }, 90);
-            return;
-          }
-        } catch {}
-        resolve(buildDeterministicMatrixQrDataUrl(textVal));
-      });
-    }
-
-    function buildDeterministicMatrixQrDataUrl(textVal) {
-      try {
-        const c = document.createElement("canvas");
-        c.width = 140;
-        c.height = 140;
-        const ctx = c.getContext("2d");
-        ctx.fillStyle = "#FFFFFF";
-        ctx.fillRect(0, 0, 140, 140);
-        const cells = 21;
-        const cell = 120 / cells;
-        const seed = Array.from(textVal).reduce((acc, ch, i) => acc + (i + 1) * ch.charCodeAt(0), 0);
-        ctx.fillStyle = "#101B32";
-        for (let r = 0; r < cells; r++) {
-          for (let col = 0; col < cells; col++) {
-            const inTL = r < 7 && col < 7;
-            const inTR = r < 7 && col >= cells - 7;
-            const inBL = r >= cells - 7 && col < 7;
-            let dark = false;
-            if (inTL || inTR || inBL) {
-              const rr = r < 7 ? r : r - (cells - 7);
-              const cc = col < 7 ? col : col - (cells - 7);
-              if (rr === 0 || rr === 6 || cc === 0 || cc === 6 || (rr >= 2 && rr <= 4 && cc >= 2 && cc <= 4)) {
-                dark = true;
-              }
-            } else {
-              dark = (((r * 17 + col * 31 + seed) % 3) === 0);
-            }
-            if (dark) {
-              ctx.fillRect(10 + col * cell, 10 + r * cell, Math.ceil(cell), Math.ceil(cell));
-            }
-          }
+          if (!window.QRCode) return resolve("");
+          const holder = document.createElement("div");
+          holder.style.position = "fixed";
+          holder.style.left = "-9999px";
+          document.body.appendChild(holder);
+          new QRCode(holder, {
+            text: String(payloadText || "EXAMORA"),
+            width: 150,
+            height: 150,
+            correctLevel: QRCode.CorrectLevel.M
+          });
+          setTimeout(() => {
+            const canvas = holder.querySelector("canvas");
+            const img = holder.querySelector("img");
+            const out = canvas ? canvas.toDataURL("image/png") : (img && img.src ? img.src : "");
+            holder.remove();
+            resolve(out);
+          }, 80);
+        } catch {
+          resolve("");
         }
-        return c.toDataURL("image/png");
-      } catch {
-        return "";
-      }
+      });
     }
 
     function renderResultsModule(vp) {
@@ -3671,22 +3633,14 @@
         signatoryName: state.certSignatoryName,
         status: "Valid"
       };
-      state.lastPreviewCert = previewObj;
       openModal(
         "Certificate Preview (A4 Landscape)",
         renderCertificateDocumentPreviewHtml(previewObj, false),
         `<button type="button" onclick="closeModal()" class="px-4 py-2 rounded-lg border text-xs font-bold cursor-pointer">Cancel / Edit</button>
-         <button type="button" onclick="downloadPreviewCertificatePdf()" class="px-4 py-2 rounded-lg bg-[#2563EB] text-white text-xs font-bold cursor-pointer">Download PDF</button>
+         <button type="button" onclick="exportCertificateAsA4LandscapePdf({ certificateId: '${escapeHtml(previewObj.certificateId)}', studentUid: '${escapeHtml(previewObj.studentUid)}', studentName: '${escapeHtml(previewObj.studentName)}', certificateType: '${escapeHtml(previewObj.certificateType)}', achievementTitle: '${escapeHtml(previewObj.achievementTitle)}', courseOrExam: '${escapeHtml(previewObj.courseOrExam)}', description: '${escapeHtml(previewObj.description)}', issueDate: '${escapeHtml(previewObj.issueDate)}', signatoryName: '${escapeHtml(previewObj.signatoryName)}', status: 'Valid' })" class="px-4 py-2 rounded-lg bg-[#2563EB] text-white text-xs font-bold cursor-pointer">Download PDF</button>
          <button type="button" onclick="closeModal(); approveAndIssueCertificate()" class="px-5 py-2 rounded-lg bg-[#16A36A] text-white text-xs font-extrabold cursor-pointer">Issue Certificate</button>`
       );
       hydrateCertificateQrCodes([previewObj.certificateId]);
-    };
-
-    window.downloadPreviewCertificatePdf = async () => {
-      if (!state.lastPreviewCert) return;
-      await runFirebaseOperation(async () => {
-        await exportCertificateAsA4LandscapePdf(state.lastPreviewCert);
-      }, { title: "Generating A4 PDF", message: "Rendering A4 Landscape Certificate PDF..." });
     };
 
     window.openIssuedCertificateModal = async (docId) => {
@@ -3758,7 +3712,7 @@
             certificateTitle: "Certificate of Achievement",
             certificateType: "Certificate of Achievement",
             courseOrExam: "",
-            description: "Awarded for dedicated effort, academic commitment, and successful completion.",
+            description: "Awarded based on student academic performance and examination achievement.",
             issueDate: new Date().toISOString().split("T")[0],
             certificateId: generateUniqueCertId(),
             remarks: "",
@@ -3773,8 +3727,6 @@
         }, { title: "Issuing Certificate", message: "Saving Certificate to Firestore..." });
       } finally {
         busyLocks.delete("approveAndIssueCertificate");
-        const reBtn = document.getElementById("approve-cert-btn");
-        if (reBtn) reBtn.disabled = false;
       }
     };
 
@@ -3877,6 +3829,600 @@
         showToast("Level configuration saved.", "success");
       }, { title: "Saving Levels", message: "Saving Level Settings to Firestore..." });
     };
+
+    // =========================================================================
+    // AI QUESTION & JSON MANAGER (GENERATOR, IMPORTER, BULK BATCH, BANK, HISTORY)
+    // =========================================================================
+    const qJsonState = {
+      subTab: "generator",
+      genForm: {
+        subject: "",
+        topic: "",
+        className: "",
+        language: "English",
+        count: 5,
+        difficulty: "Medium",
+        questionType: "MCQ",
+        optionCount: 4,
+        correctAnswers: "1",
+        marks: 4,
+        generatedJsonText: ""
+      },
+      importFileName: "",
+      importRawText: "",
+      importPreviewRows: [],
+      importValidItems: [],
+      importInvalidCount: 0,
+      importErrorMsg: "",
+      bankFilters: {
+        search: "",
+        subject: "",
+        topic: "",
+        className: "",
+        difficulty: ""
+      }
+    };
+
+    function renderAIQuestionJsonManagerModule(vp) {
+      const tab = qJsonState.subTab || "generator";
+      const tabs = [
+        { id: "generator", label: "1. AI Question Generator" },
+        { id: "importer", label: "2. JSON File Importer & Bulk Upload" },
+        { id: "bank", label: `3. Question Bank (${state.collections.questions.length})` },
+        { id: "history", label: `4. Import History (${state.collections.import_history.length})` }
+      ];
+
+      vp.innerHTML = `
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 class="text-2xl font-extrabold">AI Question &amp; JSON Manager</h1>
+            <p class="text-xs text-[#64748B]">Generate structured MCQ JSON, validate &amp; bulk-import to Firestore, search/edit/export Question Bank, and track imports.</p>
+          </div>
+          <button type="button" onclick="syncAllFirestoreCollections('Syncing Questions & Imports...').then(renderCurrentRoute)" class="px-4 py-2 rounded-xl border text-xs font-bold cursor-pointer">Sync Firestore</button>
+        </div>
+
+        <div class="flex flex-wrap gap-2">
+          ${tabs.map((t) => `
+            <button type="button" onclick="qJsonState.subTab='${t.id}'; renderCurrentRoute()" class="px-3.5 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
+              tab === t.id
+                ? "bg-[#2563EB] text-white shadow"
+                : "bg-white dark:bg-[#101B32] border border-[#E2E8F0] dark:border-slate-800 text-[#64748B]"
+            }">${t.label}</button>
+          `).join("")}
+        </div>
+
+        ${tab === "generator" ? renderAiGeneratorSubTab()
+          : tab === "importer" ? renderJsonImporterSubTab()
+          : tab === "bank" ? renderJsonQuestionBankSubTab()
+          : renderImportHistorySubTab()
+        }
+      `;
+    }
+
+    function captureAiGeneratorInputs() {
+      const g = qJsonState.genForm;
+      const el = (id) => document.getElementById(id);
+      if (el("aij-sub")) g.subject = el("aij-sub").value;
+      if (el("aij-topic")) g.topic = el("aij-topic").value;
+      if (el("aij-class")) g.className = el("aij-class").value;
+      if (el("aij-lang")) g.language = el("aij-lang").value;
+      if (el("aij-count")) g.count = Math.max(1, Math.min(300, Number(el("aij-count").value) || 5));
+      if (el("aij-diff")) g.difficulty = el("aij-diff").value;
+      if (el("aij-type")) g.questionType = el("aij-type").value;
+      if (el("aij-opts")) g.optionCount = 4;
+      if (el("aij-ans")) g.correctAnswers = el("aij-ans").value;
+      if (el("aij-marks")) g.marks = Number(el("aij-marks").value) || 1;
+      if (el("aij-json-out")) g.generatedJsonText = el("aij-json-out").value;
+    }
+
+    function renderAiGeneratorSubTab() {
+      const g = qJsonState.genForm;
+      return `
+        <div class="bg-white dark:bg-[#101B32] border border-[#E2E8F0] dark:border-slate-800 rounded-2xl p-6 shadow-sm space-y-5 text-xs">
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+            <div><label class="font-bold">Subject *</label><input id="aij-sub" value="${escapeHtml(g.subject)}" oninput="captureAiGeneratorInputs()" placeholder="e.g., Science" class="w-full mt-1 px-3 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700" /></div>
+            <div><label class="font-bold">Topic *</label><input id="aij-topic" value="${escapeHtml(g.topic)}" oninput="captureAiGeneratorInputs()" placeholder="e.g., Cell Structure" class="w-full mt-1 px-3 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700" /></div>
+            <div><label class="font-bold">Class *</label><input id="aij-class" value="${escapeHtml(g.className)}" oninput="captureAiGeneratorInputs()" placeholder="e.g., Class 10" class="w-full mt-1 px-3 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700" /></div>
+            <div>
+              <label class="font-bold">Language</label>
+              <select id="aij-lang" onchange="captureAiGeneratorInputs()" class="w-full mt-1 px-3 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700">
+                <option ${g.language === "English" ? "selected" : ""}>English</option>
+                <option ${g.language === "Hindi" ? "selected" : ""}>Hindi</option>
+              </select>
+            </div>
+            <div><label class="font-bold">Number of Questions</label><input id="aij-count" type="number" min="1" max="300" value="${g.count}" oninput="captureAiGeneratorInputs()" class="w-full mt-1 px-3 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700" /></div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-4 gap-4">
+            <div>
+              <label class="font-bold">Difficulty</label>
+              <select id="aij-diff" onchange="captureAiGeneratorInputs()" class="w-full mt-1 px-3 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700">
+                <option ${g.difficulty === "Easy" ? "selected" : ""}>Easy</option>
+                <option ${g.difficulty === "Medium" ? "selected" : ""}>Medium</option>
+                <option ${g.difficulty === "Hard" ? "selected" : ""}>Hard</option>
+              </select>
+            </div>
+            <div>
+              <label class="font-bold">Question Type</label>
+              <select id="aij-type" onchange="captureAiGeneratorInputs()" class="w-full mt-1 px-3 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700">
+                <option value="MCQ" ${g.questionType === "MCQ" ? "selected" : ""}>MCQ</option>
+              </select>
+            </div>
+            <div>
+              <label class="font-bold">Number of Options</label>
+              <input id="aij-opts" type="number" readonly value="4" class="w-full mt-1 px-3 py-2 rounded-xl border bg-slate-100 dark:bg-slate-800 dark:border-slate-700" />
+            </div>
+            <div>
+              <label class="font-bold">Correct Answer Index (1-4)</label>
+              <input id="aij-ans" value="${escapeHtml(g.correctAnswers)}" oninput="captureAiGeneratorInputs()" placeholder="e.g., 1 or 1,2" class="w-full mt-1 px-3 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700" />
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 items-end">
+            <div><label class="font-bold">Marks per Question</label><input id="aij-marks" type="number" min="0.5" step="0.5" value="${g.marks}" oninput="captureAiGeneratorInputs()" class="w-full mt-1 px-3 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700" /></div>
+            <div class="sm:col-span-2 flex flex-wrap gap-2.5">
+              <button type="button" onclick="buildStructuredQuestionJsonTemplate()" class="px-5 py-2.5 rounded-xl bg-[#2563EB] text-white font-bold cursor-pointer">Generate JSON Template (Free)</button>
+              <button type="button" onclick="downloadGeneratedJsonFile()" class="px-4 py-2.5 rounded-xl bg-[#16A36A] text-white font-bold cursor-pointer">Download JSON</button>
+              <button type="button" onclick="loadGeneratedJsonIntoImporter()" class="px-4 py-2.5 rounded-xl bg-[#101B32] text-white font-bold cursor-pointer">Send to Importer</button>
+            </div>
+          </div>
+
+          <div>
+            <label class="font-bold">Structured JSON Output (Editable — Paste External AI JSON or Use Template)</label>
+            <textarea id="aij-json-out" rows="10" oninput="captureAiGeneratorInputs()" placeholder='[{"questionText":"...","options":["A","B","C","D"],"correctIndex":0,"marks":4,"subjectName":"...","topicName":"...","className":"...","difficulty":"Medium","language":"English"}]' class="w-full mt-1 p-3.5 rounded-xl border font-mono bg-[#F4F7FC] dark:bg-slate-950 dark:border-slate-700">${escapeHtml(g.generatedJsonText)}</textarea>
+          </div>
+        </div>
+      `;
+    }
+
+    window.buildStructuredQuestionJsonTemplate = () => {
+      captureAiGeneratorInputs();
+      const g = qJsonState.genForm;
+      const sub = (g.subject || "General").trim();
+      const top = (g.topic || "Core Concepts").trim();
+      const cls = (g.className || "General").trim();
+      const isHindi = g.language === "Hindi";
+      const ansParts = String(g.correctAnswers || "1").split(",").map((x) => Math.max(0, Math.min(3, (Number(x.trim()) || 1) - 1)));
+
+      const out = [];
+      for (let i = 0; i < g.count; i++) {
+        const cIdx = ansParts[i % ansParts.length] ?? 0;
+        const opts = isHindi
+          ? [`विकल्प A (${top} - ${i + 1})`, `विकल्प B (${top} - ${i + 1})`, `विकल्प C (${top} - ${i + 1})`, `विकल्प D (${top} - ${i + 1})`]
+          : [`Option A (${top} #${i + 1})`, `Option B (${top} #${i + 1})`, `Option C (${top} #${i + 1})`, `Option D (${top} #${i + 1})`];
+        out.push({
+          title: `${top} Q${i + 1}`,
+          questionText: isHindi
+            ? `${sub} (${top}) प्रश्न #${i + 1}: सही विकल्प चुनें।`
+            : `${sub} (${top}) Question #${i + 1}: Select the correct option.`,
+          questionType: "MCQ",
+          language: g.language,
+          difficulty: g.difficulty,
+          className: cls,
+          subjectName: sub,
+          chapterName: top,
+          topicName: top,
+          options: opts,
+          correctIndex: cIdx,
+          correctAnswer: opts[cIdx],
+          marks: Number(g.marks) || 4,
+          negativeMarks: 0,
+          status: "Draft"
+        });
+      }
+      qJsonState.genForm.generatedJsonText = JSON.stringify(out, null, 2);
+      renderCurrentRoute();
+      showToast(`Generated ${out.length} structured MCQ JSON items.`, "success");
+    };
+
+    window.downloadGeneratedJsonFile = () => {
+      captureAiGeneratorInputs();
+      const txt = (qJsonState.genForm.generatedJsonText || "").trim();
+      if (!txt) return showToast("Generate or paste JSON first.", "warning");
+      const blob = new Blob([txt], { type: "application/json;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `examora_questions_${Date.now()}.json`;
+      a.click();
+    };
+
+    window.loadGeneratedJsonIntoImporter = () => {
+      captureAiGeneratorInputs();
+      const txt = (qJsonState.genForm.generatedJsonText || "").trim();
+      if (!txt) return showToast("No JSON content to send.", "warning");
+      qJsonState.importFileName = "generated_questions.json";
+      qJsonState.importRawText = txt;
+      qJsonState.subTab = "importer";
+      parseAndValidateQuestionsJson(txt);
+      renderCurrentRoute();
+    };
+
+    function renderJsonImporterSubTab() {
+      const validCount = qJsonState.importValidItems.length;
+      const invalidCount = qJsonState.importInvalidCount;
+      const totalFound = validCount + invalidCount;
+
+      return `
+        <div class="bg-white dark:bg-[#101B32] border border-[#E2E8F0] dark:border-slate-800 rounded-2xl p-6 shadow-sm space-y-5 text-xs">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <label class="font-bold text-sm">Upload .json Question File</label>
+              <p class="text-[#64748B]">Validates required fields, answer index (0-3 or 1-4), and duplicate questions before chunked Firestore import.</p>
+            </div>
+            <input type="file" accept=".json,application/json" onchange="handleJsonFileUpload(this)" class="px-3 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700" />
+          </div>
+
+          ${qJsonState.importErrorMsg ? `
+            <div class="p-3.5 rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800 text-[#DC4545] font-bold">
+              ${escapeHtml(qJsonState.importErrorMsg)}
+            </div>
+          ` : ""}
+
+          <div class="grid grid-cols-3 gap-3 text-center">
+            <div class="p-3.5 rounded-xl bg-[#F4F7FC] dark:bg-slate-900"><div class="text-[#64748B]">Total Found</div><div class="text-xl font-extrabold mt-0.5">${totalFound}</div></div>
+            <div class="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 text-[#16A36A]"><div class="font-semibold">Valid &amp; Ready</div><div class="text-xl font-extrabold mt-0.5">${validCount}</div></div>
+            <div class="p-3.5 rounded-xl bg-red-50 dark:bg-red-950/30 text-[#DC4545]"><div class="font-semibold">Invalid / Duplicate</div><div class="text-xl font-extrabold mt-0.5">${invalidCount}</div></div>
+          </div>
+
+          ${qJsonState.importPreviewRows.length ? `
+            <div class="overflow-x-auto max-h-72 border rounded-xl dark:border-slate-800">
+              <table class="w-full text-left">
+                <thead class="bg-[#F4F7FC] dark:bg-slate-900 text-[#64748B] uppercase">
+                  <tr><th class="p-2.5">#</th><th class="p-2.5">Question</th><th class="p-2.5">Subject / Topic</th><th class="p-2.5">Answer</th><th class="p-2.5">Status</th></tr>
+                </thead>
+                <tbody class="divide-y dark:divide-slate-800">
+                  ${qJsonState.importPreviewRows.map((row, idx) => `
+                    <tr>
+                      <td class="p-2.5">${idx + 1}</td>
+                      <td class="p-2.5 font-semibold max-w-xs truncate">${escapeHtml(row.questionText || "-")}</td>
+                      <td class="p-2.5">${escapeHtml(row.subjectName || "-")} / ${escapeHtml(row.topicName || "-")}</td>
+                      <td class="p-2.5 font-bold text-[#2563EB]">${escapeHtml(row.correctAnswer || "-")}</td>
+                      <td class="p-2.5">${statusBadge(row._valid ? "Valid" : "DENIED")} <span class="text-[11px] text-[#64748B] ml-1">${escapeHtml(row._reason || "")}</span></td>
+                    </tr>
+                  `).join("")}
+                </tbody>
+              </table>
+            </div>
+          ` : ""}
+
+          <div class="flex flex-wrap gap-3 pt-2">
+            <button type="button" onclick="cancelJsonImportDraft()" class="px-4 py-2.5 rounded-xl border font-bold cursor-pointer">Cancel Import</button>
+            <button id="confirm-bulk-json-btn" type="button" ${!validCount || invalidCount > 0 ? "disabled" : ""} onclick="confirmBulkQuestionsImport()" class="px-6 py-2.5 rounded-xl bg-[#16A36A] disabled:opacity-40 text-white font-extrabold shadow cursor-pointer">
+              Confirm Bulk Import (${validCount} Questions)
+            </button>
+          </div>
+          ${invalidCount > 0 ? `<div class="text-[11px] text-[#DC4545] font-semibold">Fix invalid or duplicate items in the JSON file so valid files can be imported cleanly without partial corruption.</div>` : ""}
+        </div>
+      `;
+    }
+
+    window.handleJsonFileUpload = (input) => {
+      const file = input.files?.[0];
+      if (!file) return;
+      qJsonState.importFileName = file.name;
+      const reader = new FileReader();
+      reader.onload = () => {
+        qJsonState.importRawText = String(reader.result || "");
+        parseAndValidateQuestionsJson(qJsonState.importRawText);
+        renderCurrentRoute();
+      };
+      reader.readAsText(file);
+    };
+
+    function parseAndValidateQuestionsJson(rawText) {
+      qJsonState.importErrorMsg = "";
+      qJsonState.importPreviewRows = [];
+      qJsonState.importValidItems = [];
+      qJsonState.importInvalidCount = 0;
+
+      let parsed;
+      try {
+        parsed = JSON.parse(rawText);
+      } catch (e) {
+        qJsonState.importErrorMsg = "Invalid JSON syntax: " + e.message;
+        return;
+      }
+
+      const arr = Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.questions) ? parsed.questions : null);
+      if (!arr || !arr.length) {
+        qJsonState.importErrorMsg = "JSON root must be a non-empty Array of question objects (or { questions: [...] }).";
+        return;
+      }
+
+      const existingTexts = new Set(
+        (state.collections.questions || []).map((q) => String(q.questionText || "").trim().toLowerCase())
+      );
+      const batchSeenTexts = new Set();
+
+      const rows = [];
+      const valid = [];
+      let invalid = 0;
+
+      arr.forEach((item) => {
+        const qText = String(item?.questionText || "").trim();
+        const opts = Array.isArray(item?.options) ? item.options.map((o) => String(o ?? "").trim()) : [];
+        const hasValidOpts = opts.length === 4 && opts.every((o) => o.length > 0);
+        let ansIdx = typeof item?.correctIndex === "number" ? item.correctIndex : Number(item?.correctIndex);
+        if (Number.isNaN(ansIdx) && item?.correctAnswer) {
+          const matchIdx = opts.findIndex((o) => o.toLowerCase() === String(item.correctAnswer).trim().toLowerCase());
+          ansIdx = matchIdx;
+        }
+        const indexValid = Number.isInteger(ansIdx) && ansIdx >= 0 && ansIdx < opts.length;
+        const normKey = qText.toLowerCase();
+        const isDup = !normKey || existingTexts.has(normKey) || batchSeenTexts.has(normKey);
+
+        let reason = "";
+        if (!qText) reason = "Missing questionText";
+        else if (!hasValidOpts) reason = "Requires exactly 4 non-empty options";
+        else if (!indexValid) reason = "Invalid correct answer index";
+        else if (isDup) reason = "Duplicate question";
+
+        const isValid = !reason;
+        const normalizedObj = {
+          title: String(item?.title || item?.topicName || "Imported MCQ").trim(),
+          questionText: qText,
+          questionType: String(item?.questionType || "MCQ").trim(),
+          language: String(item?.language || "English").trim(),
+          difficulty: String(item?.difficulty || "Medium").trim(),
+          className: String(item?.className || "General").trim(),
+          subjectName: String(item?.subjectName || "General").trim(),
+          chapterName: String(item?.chapterName || item?.topicName || "General").trim(),
+          topicName: String(item?.topicName || item?.chapterName || "General").trim(),
+          options: opts,
+          correctIndex: indexValid ? ansIdx : 0,
+          correctAnswer: indexValid ? opts[ansIdx] : String(item?.correctAnswer || "").trim(),
+          marks: Number(item?.marks) > 0 ? Number(item.marks) : 4,
+          negativeMarks: Number(item?.negativeMarks) || 0,
+          status: "Draft",
+          _valid: isValid,
+          _reason: reason
+        };
+
+        rows.push(normalizedObj);
+        if (isValid) {
+          batchSeenTexts.add(normKey);
+          valid.push(normalizedObj);
+        } else {
+          invalid++;
+        }
+      });
+
+      qJsonState.importPreviewRows = rows;
+      qJsonState.importValidItems = valid;
+      qJsonState.importInvalidCount = invalid;
+    }
+
+    window.cancelJsonImportDraft = () => {
+      qJsonState.importFileName = "";
+      qJsonState.importRawText = "";
+      qJsonState.importPreviewRows = [];
+      qJsonState.importValidItems = [];
+      qJsonState.importInvalidCount = 0;
+      qJsonState.importErrorMsg = "";
+      renderCurrentRoute();
+    };
+
+    window.confirmBulkQuestionsImport = async () => {
+      if (busyLocks.has("confirmBulkQuestionsImport")) return;
+      if ((state.user?.email || "").trim().toLowerCase() !== SUPER_ADMIN_EMAIL) {
+        return showToast("Only authorized Super Admin can import questions.", "danger");
+      }
+      if (!qJsonState.importValidItems.length || qJsonState.importInvalidCount > 0) {
+        return showToast("Resolve invalid/duplicate questions before bulk import.", "danger");
+      }
+
+      busyLocks.add("confirmBulkQuestionsImport");
+      const btn = document.getElementById("confirm-bulk-json-btn");
+      if (btn) btn.disabled = true;
+
+      const totalToImport = qJsonState.importValidItems.length;
+      const fname = qJsonState.importFileName || "questions_import.json";
+
+      try {
+        await runFirebaseOperation(async () => {
+          // Chunked Firestore writes respecting operation limits (max 450 docs per chunk)
+          const chunkSize = 450;
+          for (let i = 0; i < qJsonState.importValidItems.length; i += chunkSize) {
+            const chunk = qJsonState.importValidItems.slice(i, i + chunkSize);
+            await Promise.all(
+              chunk.map((qItem) => {
+                const { _valid, _reason, ...cleanPayload } = qItem;
+                return addDoc(collection(db, "questions"), {
+                  ...cleanPayload,
+                  createdAt: serverTimestamp(),
+                  updatedAt: serverTimestamp()
+                });
+              })
+            );
+          }
+
+          await addDoc(collection(db, "import_history"), {
+            fileName: fname,
+            adminEmail: state.user.email,
+            adminUid: state.user.uid,
+            importedCount: totalToImport,
+            rejectedCount: 0,
+            status: "SUCCESS",
+            importedAt: new Date().toISOString(),
+            createdAt: serverTimestamp()
+          });
+
+          await logAdminAction("BULK_JSON_IMPORT", "QUESTIONS", fname, "SUCCESS", { importedCount: totalToImport });
+          window.cancelJsonImportDraft();
+          await syncAllFirestoreCollections("Refreshing Question Bank...");
+          qJsonState.subTab = "bank";
+          renderCurrentRoute();
+          showToast(`Successfully imported ${totalToImport} questions!`, "success");
+        }, { title: "Bulk Question Import", message: `Importing ${totalToImport} questions to Firestore...` });
+      } finally {
+        busyLocks.delete("confirmBulkQuestionsImport");
+      }
+    };
+
+    function renderJsonQuestionBankSubTab() {
+      const f = qJsonState.bankFilters;
+      const allQs = state.collections.questions || [];
+      const subjects = [...new Set(allQs.map((q) => q.subjectName).filter(Boolean))];
+      const topics = [...new Set(allQs.map((q) => q.topicName || q.chapterName).filter(Boolean))];
+      const classes = [...new Set(allQs.map((q) => q.className).filter(Boolean))];
+
+      const filtered = allQs.filter((q) => {
+        if (f.subject && q.subjectName !== f.subject) return false;
+        if (f.topic && (q.topicName || q.chapterName) !== f.topic) return false;
+        if (f.className && q.className !== f.className) return false;
+        if (f.difficulty && q.difficulty !== f.difficulty) return false;
+        if (f.search) {
+          const s = f.search.trim().toLowerCase();
+          if (!String(q.questionText || "").toLowerCase().includes(s) && !String(q.title || "").toLowerCase().includes(s)) {
+            return false;
+          }
+        }
+        return true;
+      });
+
+      return `
+        <div class="bg-white dark:bg-[#101B32] border border-[#E2E8F0] dark:border-slate-800 rounded-2xl p-6 shadow-sm space-y-4 text-xs">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div class="flex flex-wrap gap-2">
+              <input type="text" value="${escapeHtml(f.search)}" oninput="qJsonState.bankFilters.search=this.value; renderCurrentRoute()" placeholder="Search questions..." class="px-3 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700 w-52" />
+              <select onchange="qJsonState.bankFilters.subject=this.value; renderCurrentRoute()" class="px-3 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700">
+                <option value="">All Subjects</option>
+                ${subjects.map((s) => `<option ${f.subject === s ? "selected" : ""}>${escapeHtml(s)}</option>`).join("")}
+              </select>
+              <select onchange="qJsonState.bankFilters.topic=this.value; renderCurrentRoute()" class="px-3 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700">
+                <option value="">All Topics</option>
+                ${topics.map((t) => `<option ${f.topic === t ? "selected" : ""}>${escapeHtml(t)}</option>`).join("")}
+              </select>
+              <select onchange="qJsonState.bankFilters.className=this.value; renderCurrentRoute()" class="px-3 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700">
+                <option value="">All Classes</option>
+                ${classes.map((c) => `<option ${f.className === c ? "selected" : ""}>${escapeHtml(c)}</option>`).join("")}
+              </select>
+              <select onchange="qJsonState.bankFilters.difficulty=this.value; renderCurrentRoute()" class="px-3 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700">
+                <option value="">All Difficulties</option>
+                <option ${f.difficulty === "Easy" ? "selected" : ""}>Easy</option>
+                <option ${f.difficulty === "Medium" ? "selected" : ""}>Medium</option>
+                <option ${f.difficulty === "Hard" ? "selected" : ""}>Hard</option>
+              </select>
+            </div>
+            <button type="button" onclick="exportFilteredQuestionsJson()" class="px-4 py-2 rounded-xl bg-[#2563EB] text-white font-bold cursor-pointer">Export JSON (${filtered.length})</button>
+          </div>
+
+          <div class="overflow-x-auto">
+            <table class="w-full text-left">
+              <thead>
+                <tr class="border-b dark:border-slate-800 text-[#64748B] uppercase">
+                  <th class="py-3 px-3">Question</th>
+                  <th class="py-3 px-3">Subject / Topic</th>
+                  <th class="py-3 px-3">Class / Diff</th>
+                  <th class="py-3 px-3">Marks</th>
+                  <th class="py-3 px-3 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y dark:divide-slate-800">
+                ${filtered.length ? filtered.map((q) => `
+                  <tr>
+                    <td class="py-3 px-3 font-semibold max-w-sm truncate">${escapeHtml(q.questionText || q.title || "-")}</td>
+                    <td class="py-3 px-3">${escapeHtml(q.subjectName || "-")} / ${escapeHtml(q.topicName || q.chapterName || "-")}</td>
+                    <td class="py-3 px-3">${escapeHtml(q.className || "-")} • ${escapeHtml(q.difficulty || "Medium")}</td>
+                    <td class="py-3 px-3 font-bold">+${q.marks || 1}</td>
+                    <td class="py-3 px-3 text-right space-x-1">
+                      <button type="button" onclick="previewQuestionModal('${q.id}')" class="px-2.5 py-1 rounded bg-slate-200 dark:bg-slate-800 font-bold cursor-pointer">View</button>
+                      <button type="button" onclick="openEditBankQuestionModal('${q.id}')" class="px-2.5 py-1 rounded bg-[#2563EB]/15 text-[#2563EB] font-bold cursor-pointer">Edit</button>
+                      <button type="button" onclick="deleteRecord('questions', '${q.id}', 'QUESTIONS')" class="px-2.5 py-1 rounded bg-[#DC4545]/15 text-[#DC4545] font-bold cursor-pointer">Delete</button>
+                    </td>
+                  </tr>
+                `).join("") : `<tr><td colspan="5" class="py-8 text-center text-[#64748B]">No questions match current filters.</td></tr>`}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `;
+    }
+
+    window.exportFilteredQuestionsJson = () => {
+      const data = JSON.stringify(state.collections.questions || [], null, 2);
+      const blob = new Blob([data], { type: "application/json;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "examora_question_bank.json";
+      a.click();
+    };
+
+    window.openEditBankQuestionModal = (qId) => {
+      const q = state.collections.questions.find((item) => item.id === qId);
+      if (!q) return;
+      openModal(
+        "Edit Question",
+        `<div class="space-y-3 text-xs">
+          <div><label class="font-bold">Question Text *</label><textarea id="edit-q-text" rows="3" class="w-full mt-1 p-2.5 rounded-lg border dark:bg-slate-900 dark:border-slate-700">${escapeHtml(q.questionText || "")}</textarea></div>
+          <div class="grid grid-cols-2 gap-3">
+            <div><label class="font-bold">Subject</label><input id="edit-q-sub" value="${escapeHtml(q.subjectName || "")}" class="w-full mt-1 px-3 py-2 rounded-lg border dark:bg-slate-900 dark:border-slate-700" /></div>
+            <div><label class="font-bold">Topic</label><input id="edit-q-top" value="${escapeHtml(q.topicName || q.chapterName || "")}" class="w-full mt-1 px-3 py-2 rounded-lg border dark:bg-slate-900 dark:border-slate-700" /></div>
+          </div>
+          <div class="grid grid-cols-2 gap-3">
+            <div><label class="font-bold">Correct Answer</label><input id="edit-q-ans" value="${escapeHtml(q.correctAnswer || "")}" class="w-full mt-1 px-3 py-2 rounded-lg border dark:bg-slate-900 dark:border-slate-700" /></div>
+            <div><label class="font-bold">Marks</label><input id="edit-q-marks" type="number" step="0.5" value="${Number(q.marks || 1)}" class="w-full mt-1 px-3 py-2 rounded-lg border dark:bg-slate-900 dark:border-slate-700" /></div>
+          </div>
+        </div>`,
+        `<button type="button" onclick="closeModal()" class="px-4 py-2 rounded-lg border text-xs font-semibold cursor-pointer">Cancel</button>
+         <button type="button" onclick="saveEditedBankQuestion('${q.id}')" class="px-5 py-2 rounded-lg bg-[#2563EB] text-white text-xs font-bold cursor-pointer">Save Changes</button>`
+      );
+    };
+
+    window.saveEditedBankQuestion = async (qId) => {
+      if ((state.user?.email || "").trim().toLowerCase() !== SUPER_ADMIN_EMAIL) {
+        return showToast("Only authorized Super Admin can edit questions.", "danger");
+      }
+      await runFirebaseOperation(async () => {
+        await updateDoc(doc(db, "questions", qId), {
+          questionText: document.getElementById("edit-q-text").value.trim(),
+          subjectName: document.getElementById("edit-q-sub").value.trim(),
+          topicName: document.getElementById("edit-q-top").value.trim(),
+          correctAnswer: document.getElementById("edit-q-ans").value.trim(),
+          marks: Number(document.getElementById("edit-q-marks").value) || 1,
+          updatedAt: serverTimestamp()
+        });
+        await logAdminAction("EDIT_QUESTION", "QUESTIONS", qId);
+        closeModal();
+        await syncAllFirestoreCollections("Refreshing Questions...");
+        renderCurrentRoute();
+        showToast("Question updated in Firestore.", "success");
+      }, { title: "Saving Question", message: "Updating Question in Firestore..." });
+    };
+
+    function renderImportHistorySubTab() {
+      const logs = state.collections.import_history || [];
+      return `
+        <div class="bg-white dark:bg-[#101B32] border border-[#E2E8F0] dark:border-slate-800 rounded-2xl p-6 shadow-sm overflow-x-auto text-xs">
+          <table class="w-full text-left">
+            <thead>
+              <tr class="border-b dark:border-slate-800 text-[#64748B] uppercase">
+                <th class="py-3 px-3">Date &amp; Time</th>
+                <th class="py-3 px-3">Admin</th>
+                <th class="py-3 px-3">File Name</th>
+                <th class="py-3 px-3">Imported</th>
+                <th class="py-3 px-3">Rejected</th>
+                <th class="py-3 px-3">Status</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y dark:divide-slate-800">
+              ${logs.length ? logs.map((l) => `
+                <tr>
+                  <td class="py-3 px-3">${escapeHtml(l.importedAt || (l.createdAt?.toDate ? l.createdAt.toDate().toLocaleString() : "-"))}</td>
+                  <td class="py-3 px-3 font-semibold">${escapeHtml(l.adminEmail || "-")}</td>
+                  <td class="py-3 px-3 font-mono">${escapeHtml(l.fileName || "-")}</td>
+                  <td class="py-3 px-3 font-bold text-[#16A36A]">${l.importedCount ?? 0}</td>
+                  <td class="py-3 px-3 font-bold text-[#DC4545]">${l.rejectedCount ?? 0}</td>
+                  <td class="py-3 px-3">${statusBadge(l.status || "SUCCESS")}</td>
+                </tr>
+              `).join("") : `<tr><td colspan="6" class="py-8 text-center text-[#64748B]">No JSON import history records yet.</td></tr>`}
+            </tbody>
+          </table>
+        </div>
+      `;
+    }
 
     function renderReportsModule(vp) {
       vp.innerHTML = `
