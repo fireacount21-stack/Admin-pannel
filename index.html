@@ -127,7 +127,7 @@
         </div>
       </div>
 
-      <button id="google-login-btn" type="button" onclick="triggerSuperAdminGoogleLogin()" class="w-full py-3.5 px-4 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white font-semibold text-sm shadow-lg shadow-blue-600/25 flex items-center justify-center gap-3 transition cursor-pointer">
+      <button id="google-login-btn" type="button" onclick="handleGoogleSuperAdminLogin()" class="w-full py-3.5 px-4 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white font-semibold text-sm shadow-lg shadow-blue-600/25 flex items-center justify-center gap-3 transition cursor-pointer">
         <svg class="w-5 h-5 bg-white rounded-full p-0.5" viewBox="0 0 24 24">
           <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"/>
           <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"/>
@@ -246,19 +246,7 @@
   <!-- ===================================================================== -->
   <!-- FIREBASE v10 MODULAR ENGINE + LOADING SYSTEM + 4-STEP QUESTION FIX  -->
   <!-- ===================================================================== -->
-  <script>
-  window.__pendingGoogleLoginClick = false;
-  window.triggerSuperAdminGoogleLogin = function () {
-    if (typeof window.handleGoogleSuperAdminLogin === "function") {
-      window.handleGoogleSuperAdminLogin();
-    } else {
-      window.__pendingGoogleLoginClick = true;
-      var lbl = document.getElementById("login-btn-label");
-      if (lbl) lbl.textContent = "Initializing Google Sign-In...";
-    }
-  };
-</script>
-<script type="module">
+  <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
     import {
       getAuth,
@@ -369,9 +357,6 @@
 
     function mapFirestoreError(err) {
       const code = err?.code || "";
-      if (code === "auth/unauthorized-domain") return "Auth Domain Not Authorized: Add your website domain in Firebase Console -> Authentication -> Settings -> Authorized domains.";
-      if (code === "auth/popup-blocked") return "Popup Blocked: Browser blocked the Google Sign-In popup. Please allow popups or try again.";
-      if (code === "auth/network-request-failed") return "Network Error: Check your internet connection and try again.";
       if (code === "permission-denied") return "Permission Denied: You do not have authorization for this Firestore operation.";
       if (code === "unavailable") return "Network Unavailable: Cannot reach Cloud Firestore right now.";
       return err?.message || "Firebase operation failed.";
@@ -531,93 +516,47 @@
     // =========================================================================
     // 3. SUPER ADMIN AUTHENTICATION & AUTHORIZATION
     // =========================================================================
-    let isGoogleLoginBusy = false;
-
-    function isLikelyMobileBrowser() {
-      const ua = navigator.userAgent || "";
-      return /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(ua);
-    }
-
     window.handleGoogleSuperAdminLogin = async () => {
-      if (isGoogleLoginBusy) return;
-      isGoogleLoginBusy = true;
-
       const errorBox = document.getElementById("login-error-box");
       const errorText = document.getElementById("login-error-text");
       const btn = document.getElementById("google-login-btn");
       const btnLabel = document.getElementById("login-btn-label");
+      errorBox.classList.add("hidden");
+      btn.disabled = true;
+      btnLabel.textContent = "Connecting to Firebase Auth...";
 
-      if (errorBox) errorBox.classList.add("hidden");
-      if (btn) btn.disabled = true;
-      if (btnLabel) btnLabel.textContent = "Connecting to Google...";
-
-      showGlobalLoader("Firebase Google Sign-In", "Opening Google account selection...");
-      const provider = new GoogleAuthProvider();
-      provider.setCustomParameters({ prompt: "select_account" });
-
+      showGlobalLoader("Firebase Authentication", "Verifying Google identity for EXAMORA Super Admin...");
       try {
-        // On mobile browsers or GitHub Pages where popups/third-party storage can stall or loop,
-        // use signInWithRedirect on mobile and signInWithPopup on desktop with redirect fallback.
-        if (isLikelyMobileBrowser()) {
-          await signInWithRedirect(auth, provider);
-          return;
-        }
+        const provider = new GoogleAuthProvider();
+        provider.setCustomParameters({ prompt: "select_account" });
         const result = await signInWithPopup(auth, provider);
         await authorizeAdminUser(result.user);
       } catch (err) {
-        if (
-          err?.code === "auth/popup-blocked" ||
-          err?.code === "auth/operation-not-supported-in-this-environment" ||
-          err?.code === "auth/web-storage-unsupported"
-        ) {
+        if (err.code === "auth/popup-blocked" || err.code === "auth/operation-not-supported-in-this-environment") {
           try {
-            await signInWithRedirect(auth, provider);
+            await signInWithRedirect(auth, new GoogleAuthProvider());
             return;
           } catch (redirErr) {
-            const rMsg = mapFirestoreError(redirErr);
-            if (errorText && errorBox) {
-              errorText.textContent = rMsg;
-              errorBox.classList.remove("hidden");
-            }
-            showToast(rMsg, "danger");
-          }
-        } else if (err?.code === "auth/popup-closed-by-user" || err?.code === "auth/cancelled-popup-request") {
-          showToast("Google sign-in was cancelled.", "info");
-        } else {
-          const msg = mapFirestoreError(err);
-          if (errorText && errorBox) {
-            errorText.textContent = msg;
+            errorText.textContent = mapFirestoreError(redirErr);
             errorBox.classList.remove("hidden");
           }
-          showToast(msg, "danger");
+        } else if (err.code !== "auth/popup-closed-by-user") {
+          errorText.textContent = err?.message || "Access Denied. Your Google account is not authorized to access the EXAMORA Admin Panel.";
+          errorBox.classList.remove("hidden");
         }
       } finally {
-        isGoogleLoginBusy = false;
-        if (btn) btn.disabled = false;
-        if (btnLabel) btnLabel.textContent = "Continue with Google";
+        btn.disabled = false;
+        btnLabel.textContent = "Continue with Google";
         hideGlobalLoader(true);
       }
     };
 
-    getRedirectResult(auth)
-      .then(async (redirRes) => {
-        if (redirRes && redirRes.user) {
-          await authorizeAdminUser(redirRes.user);
-        }
-      })
-      .catch((err) => {
-        hideGlobalLoader(true);
-        if (err?.code === "auth/popup-closed-by-user" || err?.code === "auth/cancelled-popup-request") return;
-        const msg = mapFirestoreError(err);
-        const errorBox = document.getElementById("login-error-box");
-        const errorText = document.getElementById("login-error-text");
-        if (errorText && errorBox) {
-          errorText.textContent = msg;
-          errorBox.classList.remove("hidden");
-        }
-      });
-
-    let authorizingUidInFlight = null;
+    getRedirectResult(auth).catch((err) => {
+      if (err?.message) {
+        document.getElementById("login-error-text").textContent = err.message;
+        document.getElementById("login-error-box").classList.remove("hidden");
+      }
+    });
 
     async function authorizeAdminUser(firebaseUser) {
       const errorBox = document.getElementById("login-error-box");
@@ -628,43 +567,42 @@
         return;
       }
 
-      if (authorizingUidInFlight === firebaseUser.uid) {
+      const normalizedEmail = (firebaseUser.email || "").trim().toLowerCase();
+      if (!firebaseUser.emailVerified || normalizedEmail !== SUPER_ADMIN_EMAIL) {
+        await signOut(auth);
+        errorText.textContent = "Access Denied. Your Google account is not authorized to access the EXAMORA Admin Panel.";
+        errorBox.classList.remove("hidden");
+        showLoginScreen();
         return;
       }
-      authorizingUidInFlight = firebaseUser.uid;
 
+      // Attempt optional backend custom claim bootstrap without blocking if Cloud Functions are not deployed yet
       try {
-        const normalizedEmail = (firebaseUser.email || "").trim().toLowerCase();
-        // Allow authorized Super Admin email even if emailVerified flag isn't set on Google token
-        if (normalizedEmail !== SUPER_ADMIN_EMAIL) {
-          await signOut(auth);
-          if (errorText && errorBox) {
-            errorText.textContent = `Access Denied (${normalizedEmail || "unknown"}). Only ${SUPER_ADMIN_EMAIL} is authorized.`;
-            errorBox.classList.remove("hidden");
-          }
-          showLoginScreen();
-          return;
+        const verifyFn = httpsCallable(functions, "verifyAndBootstrapSuperAdmin");
+        const res = await verifyFn();
+        if (res.data?.refreshTokenRequired) {
+          await firebaseUser.getIdToken(true);
         }
-
-        state.user = firebaseUser;
-        state.role = "SUPER_ADMIN";
-        state.systemHealth.auth = "Connected";
-        state.systemHealth.functions = "Not Required";
-
-        const nameEl = document.getElementById("topbar-admin-name");
-        const avatarEl = document.getElementById("topbar-avatar");
-        if (nameEl) nameEl.textContent = firebaseUser.displayName || "Super Admin";
-        if (avatarEl && firebaseUser.photoURL) avatarEl.src = firebaseUser.photoURL;
-
-        document.getElementById("login-screen").classList.add("hidden");
-        document.getElementById("admin-shell").classList.remove("hidden");
-
-        await syncAllFirestoreCollections("Loading Dashboard...");
-        renderSidebar();
-        renderCurrentRoute();
-      } finally {
-        authorizingUidInFlight = null;
+        state.systemHealth.functions = "Connected";
+      } catch {
+        state.systemHealth.functions = "Optional / Not Deployed";
       }
+
+      state.user = firebaseUser;
+      state.role = "SUPER_ADMIN";
+      state.systemHealth.auth = "Connected";
+
+      document.getElementById("topbar-admin-name").textContent = firebaseUser.displayName || "Super Admin";
+      if (firebaseUser.photoURL) {
+        document.getElementById("topbar-avatar").src = firebaseUser.photoURL;
+      }
+
+      document.getElementById("login-screen").classList.add("hidden");
+      document.getElementById("admin-shell").classList.remove("hidden");
+
+      await syncAllFirestoreCollections("Loading Dashboard...");
+      renderSidebar();
+      renderCurrentRoute();
     }
 
     function showLoginScreen() {
@@ -728,13 +666,6 @@
       const currentStatus = String(exam?.status || "Draft");
       if (currentStatus === "Cancelled" || currentStatus === "Draft") {
         return currentStatus;
-      }
-      const endMs = parseScheduleDateTimeMs(exam?.endDate, exam?.endTime);
-      if (endMs !== null && nowMs >= endMs) {
-        return "Completed";
-      }
-      if (currentStatus === "Published") {
-        return "Published";
       }
       const startMs = parseScheduleDateTimeMs(exam?.startDate, exam?.startTime);
       const endMs = parseScheduleDateTimeMs(exam?.endDate, exam?.endTime);
@@ -2496,9 +2427,7 @@
 
           <div class="flex flex-wrap gap-3 pt-3 border-t border-[#E2E8F0] dark:border-slate-800">
             <button type="button" onclick="saveBuiltExam('Draft')" class="px-5 py-2.5 rounded-xl border font-bold cursor-pointer">Save Draft</button>
-            <button type="button" onclick="saveBuiltExam('Scheduled')" class="px-5 py-2.5 rounded-xl bg-[#E59A23] text-white font-bold cursor-pointer">${state.editingExamId ? "Update & Reschedule" : "Schedule Exam (Auto)"}</button>
-            <button type="button" onclick="saveBuiltExam('Active')" class="px-5 py-2.5 rounded-xl bg-[#2563EB] text-white font-bold cursor-pointer">Save as Active</button>
-            <button type="button" onclick="saveBuiltExam('Published')" class="px-5 py-2.5 rounded-xl bg-[#16A36A] text-white font-bold cursor-pointer">Publish Now (Instant)</button>
+            <button type="button" onclick="saveBuiltExam('Scheduled')" class="px-5 py-2.5 rounded-xl bg-[#16A36A] text-white font-bold cursor-pointer">${state.editingExamId ? "Update & Reschedule Exam" : "Schedule Exam (Auto Active/Complete)"}</button>
             <button type="button" onclick="saveBuiltExam('Cancelled')" class="px-5 py-2.5 rounded-xl bg-[#DC4545] text-white font-bold cursor-pointer">Cancel Exam</button>
           </div>
         </div>
@@ -2536,9 +2465,6 @@
       if (!d.durationMinutes || Number(d.durationMinutes) <= 0) {
         return "Exam Duration must be greater than 0 minutes.";
       }
-      if (["Active", "Published"].includes(targetStatus) && (!d.questionIds || d.questionIds.length === 0)) {
-        return "Please select at least 1 question before publishing or activating an exam.";
-      }
       if (targetStatus === "Scheduled") {
         if (!d.startDate || !d.startTime) {
           return "Start Date and Start Time are required to schedule an exam.";
@@ -2564,8 +2490,9 @@
 
       const d = state.examDraft;
       const clsNorm = normalizeClass1To12(d.className);
-      const allowedStatuses = ["Draft", "Scheduled", "Active", "Published", "Cancelled"];
-      const finalStatus = allowedStatuses.includes(requestedStatus) ? requestedStatus : "Scheduled";
+      const finalStatus = requestedStatus === "Cancelled"
+        ? "Cancelled"
+        : (requestedStatus === "Draft" ? "Draft" : "Scheduled");
 
       const validationErr = validateExamScheduleAndBuilder(finalStatus);
       if (validationErr) {
@@ -3582,54 +3509,6 @@
       pdf.save(`Examora_Certificate_${safeStudent}_${safeCertId}.pdf`);
     }
 
-    function renderCertificatesModule(vp) {
-      const cb = state.certBuilder;
-      const certs = state.collections.certificates || [];
-      const students = (state.collections.users || []).filter((u) => u.role === "STUDENT");
-      const activeTab = state.certTab || "create";
-
-      const subTabs = [
-        { id: "create", label: "1. Generate Certificate" },
-        { id: "issued", label: `2. Issued Certificates (${certs.length})` },
-        { id: "templates", label: "3. Templates" },
-        { id: "verify", label: "4. Verify ID" },
-        { id: "settings", label: "5. Signatory & Seal" }
-      ];
-
-      vp.innerHTML = `
-        <div class="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h1 class="text-2xl font-extrabold">Certificate Management</h1>
-            <p class="text-xs text-[#64748B]">Generate certificates, preview, download A4 Landscape PDF, print, and verify Certificate IDs.</p>
-          </div>
-          <button type="button" onclick="syncAllFirestoreCollections('Fetching Certificates...').then(renderCurrentRoute)" class="px-4 py-2 rounded-xl border text-xs font-bold cursor-pointer">Sync Firestore</button>
-        </div>
-
-        <div class="flex flex-wrap gap-2">
-          ${subTabs.map((t) => `
-            <button type="button" onclick="state.certTab='${t.id}'; renderCurrentRoute()" class="px-3.5 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
-              activeTab === t.id
-                ? "bg-[#101B32] text-white dark:bg-[#2563EB] shadow"
-                : "bg-white dark:bg-[#101B32] border border-[#E2E8F0] dark:border-slate-800 text-[#64748B]"
-            }">${t.label}</button>
-          `).join("")}
-        </div>
-
-        ${activeTab === "create" ? renderCertCreateTab(cb, students)
-          : activeTab === "issued" ? renderCertIssuedTab(certs)
-          : activeTab === "templates" ? renderCertTemplatesTab()
-          : activeTab === "verify" ? renderCertVerifyTab()
-          : renderCertSettingsTab()
-        }
-      `;
-
-      if (activeTab === "create") {
-        hydrateCertificateQrCodes([cb.certificateId]);
-      } else if (activeTab === "issued") {
-        hydrateCertificateQrCodes(certs.slice(0, 8).map((c) => c.certificateId || c.id));
-      }
-    }
-
     function renderCertificateDocumentPreviewHtml(certObj, compact = false) {
       const certId = certObj.certificateId || generateUniqueCertId();
       const verifyUrl = buildCertificateVerificationUrl(certId);
@@ -4486,25 +4365,6 @@
       document.getElementById("toast-container").appendChild(el);
       setTimeout(() => el.remove(), 3800);
     };
-
-    window.addEventListener("pageshow", () => {
-      isGoogleLoginBusy = false;
-      authorizingUidInFlight = null;
-      const btn = document.getElementById("google-login-btn");
-      const btnLabel = document.getElementById("login-btn-label");
-      if (btn) btn.disabled = false;
-      if (btnLabel) btnLabel.textContent = "Continue with Google";
-      hideGlobalLoader(true);
-    });
-
-    if (window.__pendingGoogleLoginClick) {
-      window.__pendingGoogleLoginClick = false;
-      setTimeout(() => {
-        if (typeof window.handleGoogleSuperAdminLogin === "function") {
-          window.handleGoogleSuperAdminLogin();
-        }
-      }, 20);
-    }
 
     if (localStorage.getItem("examora_theme") === "dark") {
       document.documentElement.classList.add("dark");
