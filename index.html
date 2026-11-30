@@ -667,12 +667,14 @@
       if (currentStatus === "Cancelled" || currentStatus === "Draft") {
         return currentStatus;
       }
-      const startMs = parseScheduleDateTimeMs(exam?.startDate, exam?.startTime);
       const endMs = parseScheduleDateTimeMs(exam?.endDate, exam?.endTime);
-
       if (endMs !== null && nowMs >= endMs) {
         return "Completed";
       }
+      if (currentStatus === "Published") {
+        return "Published";
+      }
+      const startMs = parseScheduleDateTimeMs(exam?.startDate, exam?.startTime);
       if (startMs !== null && nowMs >= startMs) {
         return "Active";
       }
@@ -2427,7 +2429,8 @@
 
           <div class="flex flex-wrap gap-3 pt-3 border-t border-[#E2E8F0] dark:border-slate-800">
             <button type="button" onclick="saveBuiltExam('Draft')" class="px-5 py-2.5 rounded-xl border font-bold cursor-pointer">Save Draft</button>
-            <button type="button" onclick="saveBuiltExam('Scheduled')" class="px-5 py-2.5 rounded-xl bg-[#16A36A] text-white font-bold cursor-pointer">${state.editingExamId ? "Update & Reschedule Exam" : "Schedule Exam (Auto Active/Complete)"}</button>
+            <button type="button" onclick="saveBuiltExam('Scheduled')" class="px-5 py-2.5 rounded-xl bg-[#E59A23] text-white font-bold cursor-pointer">${state.editingExamId ? "Update & Reschedule Exam" : "Schedule Exam (Auto Active/Complete)"}</button>
+            <button type="button" onclick="saveBuiltExam('Published')" class="px-5 py-2.5 rounded-xl bg-[#16A36A] text-white font-bold cursor-pointer">Instant Publish</button>
             <button type="button" onclick="saveBuiltExam('Cancelled')" class="px-5 py-2.5 rounded-xl bg-[#DC4545] text-white font-bold cursor-pointer">Cancel Exam</button>
           </div>
         </div>
@@ -2465,6 +2468,9 @@
       if (!d.durationMinutes || Number(d.durationMinutes) <= 0) {
         return "Exam Duration must be greater than 0 minutes.";
       }
+      if (targetStatus === "Published" && (!d.questionIds || d.questionIds.length === 0)) {
+        return "Please select at least 1 question before instant publishing an exam.";
+      }
       if (targetStatus === "Scheduled") {
         if (!d.startDate || !d.startTime) {
           return "Start Date and Start Time are required to schedule an exam.";
@@ -2492,7 +2498,7 @@
       const clsNorm = normalizeClass1To12(d.className);
       const finalStatus = requestedStatus === "Cancelled"
         ? "Cancelled"
-        : (requestedStatus === "Draft" ? "Draft" : "Scheduled");
+        : (requestedStatus === "Draft" ? "Draft" : (requestedStatus === "Published" ? "Published" : "Scheduled"));
 
       const validationErr = validateExamScheduleAndBuilder(finalStatus);
       if (validationErr) {
@@ -3507,6 +3513,54 @@
       const safeStudent = String(certObj.studentName || "Student").trim().replace(/[^a-zA-Z0-9_-]+/g, "_");
       const safeCertId = String(certObj.certificateId || "CERT").trim().replace(/[^a-zA-Z0-9_-]+/g, "_");
       pdf.save(`Examora_Certificate_${safeStudent}_${safeCertId}.pdf`);
+    }
+
+    function renderCertificatesModule(vp) {
+      const cb = state.certBuilder;
+      const certs = state.collections.certificates || [];
+      const students = (state.collections.users || []).filter((u) => u.role === "STUDENT");
+      const activeTab = state.certTab || "create";
+
+      const subTabs = [
+        { id: "create", label: "1. Generate Certificate" },
+        { id: "issued", label: `2. Issued Certificates (${certs.length})` },
+        { id: "templates", label: "3. Templates" },
+        { id: "verify", label: "4. Verify ID" },
+        { id: "settings", label: "5. Signatory & Seal" }
+      ];
+
+      vp.innerHTML = `
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 class="text-2xl font-extrabold">Certificate Management</h1>
+            <p class="text-xs text-[#64748B]">Generate certificates, preview, download A4 Landscape PDF, print, and verify Certificate IDs.</p>
+          </div>
+          <button type="button" onclick="syncAllFirestoreCollections('Fetching Certificates...').then(renderCurrentRoute)" class="px-4 py-2 rounded-xl border text-xs font-bold cursor-pointer">Sync Firestore</button>
+        </div>
+
+        <div class="flex flex-wrap gap-2">
+          ${subTabs.map((t) => `
+            <button type="button" onclick="state.certTab='${t.id}'; renderCurrentRoute()" class="px-3.5 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
+              activeTab === t.id
+                ? "bg-[#101B32] text-white dark:bg-[#2563EB] shadow"
+                : "bg-white dark:bg-[#101B32] border border-[#E2E8F0] dark:border-slate-800 text-[#64748B]"
+            }">${t.label}</button>
+          `).join("")}
+        </div>
+
+        ${activeTab === "create" ? renderCertCreateTab(cb, students)
+          : activeTab === "issued" ? renderCertIssuedTab(certs)
+          : activeTab === "templates" ? renderCertTemplatesTab()
+          : activeTab === "verify" ? renderCertVerifyTab()
+          : renderCertSettingsTab()
+        }
+      `;
+
+      if (activeTab === "create") {
+        hydrateCertificateQrCodes([cb.certificateId]);
+      } else if (activeTab === "issued") {
+        hydrateCertificateQrCodes(certs.slice(0, 8).map((c) => c.certificateId || c.id));
+      }
     }
 
     function renderCertificateDocumentPreviewHtml(certObj, compact = false) {
