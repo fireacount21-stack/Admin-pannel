@@ -357,6 +357,9 @@
 
     function mapFirestoreError(err) {
       const code = err?.code || "";
+      if (code === "auth/unauthorized-domain") return "Auth Domain Not Authorized: Add your website domain in Firebase Console -> Authentication -> Settings -> Authorized domains.";
+      if (code === "auth/popup-blocked") return "Popup Blocked: Browser blocked the Google Sign-In popup. Please allow popups or try again.";
+      if (code === "auth/network-request-failed") return "Network Error: Check your internet connection and try again.";
       if (code === "permission-denied") return "Permission Denied: You do not have authorization for this Firestore operation.";
       if (code === "unavailable") return "Network Unavailable: Cannot reach Cloud Firestore right now.";
       return err?.message || "Firebase operation failed.";
@@ -558,6 +561,8 @@
       }
     });
 
+    let authorizingUidInFlight = null;
+
     async function authorizeAdminUser(firebaseUser) {
       const errorBox = document.getElementById("login-error-box");
       const errorText = document.getElementById("login-error-text");
@@ -567,42 +572,43 @@
         return;
       }
 
-      const normalizedEmail = (firebaseUser.email || "").trim().toLowerCase();
-      if (!firebaseUser.emailVerified || normalizedEmail !== SUPER_ADMIN_EMAIL) {
-        await signOut(auth);
-        errorText.textContent = "Access Denied. Your Google account is not authorized to access the EXAMORA Admin Panel.";
-        errorBox.classList.remove("hidden");
-        showLoginScreen();
+      if (authorizingUidInFlight === firebaseUser.uid) {
         return;
       }
+      authorizingUidInFlight = firebaseUser.uid;
 
-      // Attempt optional backend custom claim bootstrap without blocking if Cloud Functions are not deployed yet
       try {
-        const verifyFn = httpsCallable(functions, "verifyAndBootstrapSuperAdmin");
-        const res = await verifyFn();
-        if (res.data?.refreshTokenRequired) {
-          await firebaseUser.getIdToken(true);
+        const normalizedEmail = (firebaseUser.email || "").trim().toLowerCase();
+        // Allow authorized Super Admin email even if emailVerified flag isn't set on Google token
+        if (normalizedEmail !== SUPER_ADMIN_EMAIL) {
+          await signOut(auth);
+          if (errorText && errorBox) {
+            errorText.textContent = `Access Denied (${normalizedEmail || "unknown"}). Only ${SUPER_ADMIN_EMAIL} is authorized.`;
+            errorBox.classList.remove("hidden");
+          }
+          showLoginScreen();
+          return;
         }
-        state.systemHealth.functions = "Connected";
-      } catch {
-        state.systemHealth.functions = "Optional / Not Deployed";
+
+        state.user = firebaseUser;
+        state.role = "SUPER_ADMIN";
+        state.systemHealth.auth = "Connected";
+        state.systemHealth.functions = "Not Required";
+
+        const nameEl = document.getElementById("topbar-admin-name");
+        const avatarEl = document.getElementById("topbar-avatar");
+        if (nameEl) nameEl.textContent = firebaseUser.displayName || "Super Admin";
+        if (avatarEl && firebaseUser.photoURL) avatarEl.src = firebaseUser.photoURL;
+
+        document.getElementById("login-screen").classList.add("hidden");
+        document.getElementById("admin-shell").classList.remove("hidden");
+
+        await syncAllFirestoreCollections("Loading Dashboard...");
+        renderSidebar();
+        renderCurrentRoute();
+      } finally {
+        authorizingUidInFlight = null;
       }
-
-      state.user = firebaseUser;
-      state.role = "SUPER_ADMIN";
-      state.systemHealth.auth = "Connected";
-
-      document.getElementById("topbar-admin-name").textContent = firebaseUser.displayName || "Super Admin";
-      if (firebaseUser.photoURL) {
-        document.getElementById("topbar-avatar").src = firebaseUser.photoURL;
-      }
-
-      document.getElementById("login-screen").classList.add("hidden");
-      document.getElementById("admin-shell").classList.remove("hidden");
-
-      await syncAllFirestoreCollections("Loading Dashboard...");
-      renderSidebar();
-      renderCurrentRoute();
     }
 
     function showLoginScreen() {
