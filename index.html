@@ -267,6 +267,7 @@
       addDoc,
       updateDoc,
       deleteDoc,
+      writeBatch,
       serverTimestamp
     } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
     import {
@@ -3613,6 +3614,13 @@
       renderCurrentRoute();
     };
 
+    window.downloadPreviewCertificatePdf = async () => {
+      if (!state.lastPreviewCert) return;
+      await runFirebaseOperation(async () => {
+        await exportCertificateAsA4LandscapePdf(state.lastPreviewCert);
+      }, { title: "Generating A4 PDF", message: "Rendering A4 Landscape Certificate PDF..." });
+    };
+
     window.openCertificatePreviewModal = async () => {
       const err = validateCertificateDraft();
       if (err) {
@@ -3633,11 +3641,12 @@
         signatoryName: state.certSignatoryName,
         status: "Valid"
       };
+      state.lastPreviewCert = previewObj;
       openModal(
         "Certificate Preview (A4 Landscape)",
         renderCertificateDocumentPreviewHtml(previewObj, false),
         `<button type="button" onclick="closeModal()" class="px-4 py-2 rounded-lg border text-xs font-bold cursor-pointer">Cancel / Edit</button>
-         <button type="button" onclick="exportCertificateAsA4LandscapePdf({ certificateId: '${escapeHtml(previewObj.certificateId)}', studentUid: '${escapeHtml(previewObj.studentUid)}', studentName: '${escapeHtml(previewObj.studentName)}', certificateType: '${escapeHtml(previewObj.certificateType)}', achievementTitle: '${escapeHtml(previewObj.achievementTitle)}', courseOrExam: '${escapeHtml(previewObj.courseOrExam)}', description: '${escapeHtml(previewObj.description)}', issueDate: '${escapeHtml(previewObj.issueDate)}', signatoryName: '${escapeHtml(previewObj.signatoryName)}', status: 'Valid' })" class="px-4 py-2 rounded-lg bg-[#2563EB] text-white text-xs font-bold cursor-pointer">Download PDF</button>
+         <button type="button" onclick="downloadPreviewCertificatePdf()" class="px-4 py-2 rounded-lg bg-[#2563EB] text-white text-xs font-bold cursor-pointer">Download PDF</button>
          <button type="button" onclick="closeModal(); approveAndIssueCertificate()" class="px-5 py-2 rounded-lg bg-[#16A36A] text-white text-xs font-extrabold cursor-pointer">Issue Certificate</button>`
       );
       hydrateCertificateQrCodes([previewObj.certificateId]);
@@ -4040,15 +4049,17 @@
 
     function renderJsonImporterSubTab() {
       const validCount = qJsonState.importValidItems.length;
-      const invalidCount = qJsonState.importInvalidCount;
-      const totalFound = validCount + invalidCount;
+      const invalidCount = qJsonState.importInvalidOnlyCount || 0;
+      const duplicateCount = qJsonState.importDuplicateCount || 0;
+      const totalRejected = qJsonState.importInvalidCount;
+      const totalFound = validCount + totalRejected;
 
       return `
         <div class="bg-white dark:bg-[#101B32] border border-[#E2E8F0] dark:border-slate-800 rounded-2xl p-6 shadow-sm space-y-5 text-xs">
           <div class="flex flex-wrap items-center justify-between gap-3">
             <div>
               <label class="font-bold text-sm">Upload .json Question File</label>
-              <p class="text-[#64748B]">Validates required fields, answer index (0-3 or 1-4), and duplicate questions before chunked Firestore import.</p>
+              <p class="text-[#64748B]">Supports answer text (e.g., "New Delhi"), option labels ("A"–"D"), and 0-based or 1-based answer indexes with strict validation.</p>
             </div>
             <input type="file" accept=".json,application/json" onchange="handleJsonFileUpload(this)" class="px-3 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700" />
           </div>
@@ -4059,26 +4070,33 @@
             </div>
           ` : ""}
 
-          <div class="grid grid-cols-3 gap-3 text-center">
-            <div class="p-3.5 rounded-xl bg-[#F4F7FC] dark:bg-slate-900"><div class="text-[#64748B]">Total Found</div><div class="text-xl font-extrabold mt-0.5">${totalFound}</div></div>
-            <div class="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 text-[#16A36A]"><div class="font-semibold">Valid &amp; Ready</div><div class="text-xl font-extrabold mt-0.5">${validCount}</div></div>
-            <div class="p-3.5 rounded-xl bg-red-50 dark:bg-red-950/30 text-[#DC4545]"><div class="font-semibold">Invalid / Duplicate</div><div class="text-xl font-extrabold mt-0.5">${invalidCount}</div></div>
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
+            <div class="p-3.5 rounded-xl bg-[#F4F7FC] dark:bg-slate-900"><div class="text-[#64748B]">Total Questions</div><div class="text-xl font-extrabold mt-0.5">${totalFound}</div></div>
+            <div class="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 text-[#16A36A]"><div class="font-semibold">Valid Questions</div><div class="text-xl font-extrabold mt-0.5">${validCount}</div></div>
+            <div class="p-3.5 rounded-xl bg-red-50 dark:bg-red-950/30 text-[#DC4545]"><div class="font-semibold">Invalid Questions</div><div class="text-xl font-extrabold mt-0.5">${invalidCount}</div></div>
+            <div class="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/30 text-[#B45309]"><div class="font-semibold">Duplicate Questions</div><div class="text-xl font-extrabold mt-0.5">${duplicateCount}</div></div>
           </div>
 
           ${qJsonState.importPreviewRows.length ? `
-            <div class="overflow-x-auto max-h-72 border rounded-xl dark:border-slate-800">
+            <div class="overflow-x-auto max-h-80 border rounded-xl dark:border-slate-800">
               <table class="w-full text-left">
                 <thead class="bg-[#F4F7FC] dark:bg-slate-900 text-[#64748B] uppercase">
-                  <tr><th class="p-2.5">#</th><th class="p-2.5">Question</th><th class="p-2.5">Subject / Topic</th><th class="p-2.5">Answer</th><th class="p-2.5">Status</th></tr>
+                  <tr>
+                    <th class="p-2.5">#</th>
+                    <th class="p-2.5">Question</th>
+                    <th class="p-2.5">Options (0–3)</th>
+                    <th class="p-2.5">Resolved Answer</th>
+                    <th class="p-2.5">Validation Status &amp; Reason</th>
+                  </tr>
                 </thead>
                 <tbody class="divide-y dark:divide-slate-800">
                   ${qJsonState.importPreviewRows.map((row, idx) => `
                     <tr>
                       <td class="p-2.5">${idx + 1}</td>
                       <td class="p-2.5 font-semibold max-w-xs truncate">${escapeHtml(row.questionText || "-")}</td>
-                      <td class="p-2.5">${escapeHtml(row.subjectName || "-")} / ${escapeHtml(row.topicName || "-")}</td>
-                      <td class="p-2.5 font-bold text-[#2563EB]">${escapeHtml(row.correctAnswer || "-")}</td>
-                      <td class="p-2.5">${statusBadge(row._valid ? "Valid" : "DENIED")} <span class="text-[11px] text-[#64748B] ml-1">${escapeHtml(row._reason || "")}</span></td>
+                      <td class="p-2.5 text-[11px] text-[#64748B] max-w-xs truncate">${escapeHtml((row.options || []).map((o, i) => `${String.fromCharCode(65 + i)}: ${o}`).join(" | "))}</td>
+                      <td class="p-2.5 font-bold text-[#2563EB]">${row._valid ? `${String.fromCharCode(65 + row.correctIndex)} (${escapeHtml(row.correctAnswer)})` : "-"}</td>
+                      <td class="p-2.5">${statusBadge(row._valid ? "Valid" : "DENIED")} <span class="text-[11px] text-[#DC4545] font-semibold ml-1">${escapeHtml(row._reason || "OK")}</span></td>
                     </tr>
                   `).join("")}
                 </tbody>
@@ -4088,11 +4106,11 @@
 
           <div class="flex flex-wrap gap-3 pt-2">
             <button type="button" onclick="cancelJsonImportDraft()" class="px-4 py-2.5 rounded-xl border font-bold cursor-pointer">Cancel Import</button>
-            <button id="confirm-bulk-json-btn" type="button" ${!validCount || invalidCount > 0 ? "disabled" : ""} onclick="confirmBulkQuestionsImport()" class="px-6 py-2.5 rounded-xl bg-[#16A36A] disabled:opacity-40 text-white font-extrabold shadow cursor-pointer">
-              Confirm Bulk Import (${validCount} Questions)
+            <button id="confirm-bulk-json-btn" type="button" ${!validCount || totalRejected > 0 ? "disabled" : ""} onclick="confirmBulkQuestionsImport()" class="px-6 py-2.5 rounded-xl bg-[#16A36A] disabled:opacity-40 text-white font-extrabold shadow cursor-pointer">
+              Confirm Batch Import (${validCount} Questions)
             </button>
           </div>
-          ${invalidCount > 0 ? `<div class="text-[11px] text-[#DC4545] font-semibold">Fix invalid or duplicate items in the JSON file so valid files can be imported cleanly without partial corruption.</div>` : ""}
+          ${totalRejected > 0 ? `<div class="text-[11px] text-[#DC4545] font-semibold">Import is blocked until all invalid or duplicate rows shown above are fixed (no partial invalid imports allowed).</div>` : ""}
         </div>
       `;
     }
@@ -4110,11 +4128,61 @@
       reader.readAsText(file);
     };
 
+    function resolveAnswerIndexForMcq(item, opts) {
+      if (!Array.isArray(opts) || opts.length !== 4 || opts.some((o) => !String(o).trim())) {
+        return { valid: false, index: -1, reason: "Question must have exactly 4 non-empty options" };
+      }
+
+      const normOpts = opts.map((o) => String(o).trim().toLowerCase());
+      const rawIdxField = item?.correctIndex ?? item?.answerIndex ?? item?.correctOptionIndex;
+      const rawAnsField = item?.correctAnswer ?? item?.answer ?? item?.correctOption;
+
+      if (rawIdxField !== undefined && rawIdxField !== null && String(rawIdxField).trim() !== "") {
+        const num = Number(rawIdxField);
+        if (!Number.isInteger(num)) {
+          return { valid: false, index: -1, reason: `Non-integer answer index "${rawIdxField}"` };
+        }
+        if (num >= 0 && num <= 3) return { valid: true, index: num, reason: "" };
+        if (num === 4) return { valid: true, index: 3, reason: "" };
+        return { valid: false, index: -1, reason: `Answer index ${num} is out of valid range (0–3 or 1–4)` };
+      }
+
+      if (rawAnsField !== undefined && rawAnsField !== null && String(rawAnsField).trim() !== "") {
+        const rawStr = String(rawAnsField).trim();
+        const lowerStr = rawStr.toLowerCase();
+
+        const textMatches = [];
+        normOpts.forEach((optText, i) => {
+          if (optText === lowerStr) textMatches.push(i);
+        });
+        if (textMatches.length === 1) return { valid: true, index: textMatches[0], reason: "" };
+        if (textMatches.length > 1) return { valid: false, index: -1, reason: `Ambiguous answer "${rawStr}" matches multiple options` };
+
+        const labelMatch = lowerStr.match(/^(?:option\s*)?([a-d])$/);
+        if (labelMatch) {
+          return { valid: true, index: labelMatch[1].charCodeAt(0) - 97, reason: "" };
+        }
+
+        if (/^\d+$/.test(rawStr)) {
+          const n = Number(rawStr);
+          if (n >= 0 && n <= 3) return { valid: true, index: n, reason: "" };
+          if (n === 4) return { valid: true, index: 3, reason: "" };
+          return { valid: false, index: -1, reason: `Numeric answer "${rawStr}" is out of range (0–3 or 1–4)` };
+        }
+
+        return { valid: false, index: -1, reason: `Answer "${rawStr}" does not match any of the 4 options` };
+      }
+
+      return { valid: false, index: -1, reason: "Missing correctAnswer or correctIndex" };
+    }
+
     function parseAndValidateQuestionsJson(rawText) {
       qJsonState.importErrorMsg = "";
       qJsonState.importPreviewRows = [];
       qJsonState.importValidItems = [];
       qJsonState.importInvalidCount = 0;
+      qJsonState.importInvalidOnlyCount = 0;
+      qJsonState.importDuplicateCount = 0;
 
       let parsed;
       try {
@@ -4130,6 +4198,15 @@
         return;
       }
 
+      const explicitNumericIndexes = arr
+        .map((it) => it?.correctIndex ?? it?.answerIndex ?? it?.correctOptionIndex)
+        .filter((v) => v !== undefined && v !== null && String(v).trim() !== "" && Number.isInteger(Number(v)))
+        .map((v) => Number(v));
+      const batchIsOneBased = explicitNumericIndexes.length > 0
+        && !explicitNumericIndexes.includes(0)
+        && explicitNumericIndexes.includes(4)
+        && explicitNumericIndexes.every((n) => n >= 1 && n <= 4);
+
       const existingTexts = new Set(
         (state.collections.questions || []).map((q) => String(q.questionText || "").trim().toLowerCase())
       );
@@ -4137,32 +4214,48 @@
 
       const rows = [];
       const valid = [];
-      let invalid = 0;
+      let invalidOnly = 0;
+      let duplicateOnly = 0;
 
       arr.forEach((item) => {
-        const qText = String(item?.questionText || "").trim();
+        const qText = String(item?.questionText || item?.question || "").trim();
         const opts = Array.isArray(item?.options) ? item.options.map((o) => String(o ?? "").trim()) : [];
-        const hasValidOpts = opts.length === 4 && opts.every((o) => o.length > 0);
-        let ansIdx = typeof item?.correctIndex === "number" ? item.correctIndex : Number(item?.correctIndex);
-        if (Number.isNaN(ansIdx) && item?.correctAnswer) {
-          const matchIdx = opts.findIndex((o) => o.toLowerCase() === String(item.correctAnswer).trim().toLowerCase());
-          ansIdx = matchIdx;
+        const marksVal = item?.marks !== undefined ? Number(item.marks) : 4;
+        const marksValid = !Number.isNaN(marksVal) && marksVal > 0;
+
+        let adjustedItem = item;
+        if (batchIsOneBased) {
+          const rawIdx = item?.correctIndex ?? item?.answerIndex ?? item?.correctOptionIndex;
+          if (rawIdx !== undefined && rawIdx !== null && Number.isInteger(Number(rawIdx))) {
+            adjustedItem = { ...item, correctIndex: Number(rawIdx) - 1 };
+          }
         }
-        const indexValid = Number.isInteger(ansIdx) && ansIdx >= 0 && ansIdx < opts.length;
+
+        const ansEval = resolveAnswerIndexForMcq(adjustedItem, opts);
         const normKey = qText.toLowerCase();
-        const isDup = !normKey || existingTexts.has(normKey) || batchSeenTexts.has(normKey);
+        const isDup = Boolean(normKey) && (existingTexts.has(normKey) || batchSeenTexts.has(normKey));
 
         let reason = "";
-        if (!qText) reason = "Missing questionText";
-        else if (!hasValidOpts) reason = "Requires exactly 4 non-empty options";
-        else if (!indexValid) reason = "Invalid correct answer index";
-        else if (isDup) reason = "Duplicate question";
+        let isDuplicateRow = false;
+        if (!qText) {
+          reason = "Missing questionText";
+        } else if (!ansEval.valid) {
+          reason = ansEval.reason;
+        } else if (!marksValid) {
+          reason = "Invalid marks (must be > 0)";
+        } else if (isDup) {
+          reason = "Duplicate question (already exists in Question Bank or JSON file)";
+          isDuplicateRow = true;
+        }
 
         const isValid = !reason;
+        const resolvedIdx = ansEval.valid ? ansEval.index : 0;
+        const resolvedAnswerText = ansEval.valid ? opts[resolvedIdx] : "";
+
         const normalizedObj = {
-          title: String(item?.title || item?.topicName || "Imported MCQ").trim(),
+          title: String(item?.title || item?.topicName || item?.subjectName || "Imported MCQ").trim(),
           questionText: qText,
-          questionType: String(item?.questionType || "MCQ").trim(),
+          questionType: String(item?.questionType || "Single Correct MCQ").trim(),
           language: String(item?.language || "English").trim(),
           difficulty: String(item?.difficulty || "Medium").trim(),
           className: String(item?.className || "General").trim(),
@@ -4170,11 +4263,12 @@
           chapterName: String(item?.chapterName || item?.topicName || "General").trim(),
           topicName: String(item?.topicName || item?.chapterName || "General").trim(),
           options: opts,
-          correctIndex: indexValid ? ansIdx : 0,
-          correctAnswer: indexValid ? opts[ansIdx] : String(item?.correctAnswer || "").trim(),
-          marks: Number(item?.marks) > 0 ? Number(item.marks) : 4,
+          correctIndex: resolvedIdx,
+          correctAnswer: resolvedAnswerText,
+          marks: marksValid ? marksVal : 4,
           negativeMarks: Number(item?.negativeMarks) || 0,
-          status: "Draft",
+          explanation: String(item?.explanation || "").trim(),
+          status: "Published",
           _valid: isValid,
           _reason: reason
         };
@@ -4183,14 +4277,18 @@
         if (isValid) {
           batchSeenTexts.add(normKey);
           valid.push(normalizedObj);
+        } else if (isDuplicateRow) {
+          duplicateOnly++;
         } else {
-          invalid++;
+          invalidOnly++;
         }
       });
 
       qJsonState.importPreviewRows = rows;
       qJsonState.importValidItems = valid;
-      qJsonState.importInvalidCount = invalid;
+      qJsonState.importInvalidOnlyCount = invalidOnly;
+      qJsonState.importDuplicateCount = duplicateOnly;
+      qJsonState.importInvalidCount = invalidOnly + duplicateOnly;
     }
 
     window.cancelJsonImportDraft = () => {
@@ -4199,6 +4297,8 @@
       qJsonState.importPreviewRows = [];
       qJsonState.importValidItems = [];
       qJsonState.importInvalidCount = 0;
+      qJsonState.importInvalidOnlyCount = 0;
+      qJsonState.importDuplicateCount = 0;
       qJsonState.importErrorMsg = "";
       renderCurrentRoute();
     };
@@ -4221,20 +4321,22 @@
 
       try {
         await runFirebaseOperation(async () => {
-          // Chunked Firestore writes respecting operation limits (max 450 docs per chunk)
           const chunkSize = 450;
+          const questionsCol = collection(db, "questions");
+
           for (let i = 0; i < qJsonState.importValidItems.length; i += chunkSize) {
             const chunk = qJsonState.importValidItems.slice(i, i + chunkSize);
-            await Promise.all(
-              chunk.map((qItem) => {
-                const { _valid, _reason, ...cleanPayload } = qItem;
-                return addDoc(collection(db, "questions"), {
-                  ...cleanPayload,
-                  createdAt: serverTimestamp(),
-                  updatedAt: serverTimestamp()
-                });
-              })
-            );
+            const batch = writeBatch(db);
+            chunk.forEach((qItem) => {
+              const { _valid, _reason, ...cleanPayload } = qItem;
+              const newDocRef = doc(questionsCol);
+              batch.set(newDocRef, {
+                ...cleanPayload,
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp()
+              });
+            });
+            await batch.commit();
           }
 
           await addDoc(collection(db, "import_history"), {
@@ -4248,15 +4350,17 @@
             createdAt: serverTimestamp()
           });
 
-          await logAdminAction("BULK_JSON_IMPORT", "QUESTIONS", fname, "SUCCESS", { importedCount: totalToImport });
+          await logAdminAction("BULK_JSON_IMPORT_BATCH", "QUESTIONS", fname, "SUCCESS", { importedCount: totalToImport });
           window.cancelJsonImportDraft();
           await syncAllFirestoreCollections("Refreshing Question Bank...");
           qJsonState.subTab = "bank";
           renderCurrentRoute();
-          showToast(`Successfully imported ${totalToImport} questions!`, "success");
-        }, { title: "Bulk Question Import", message: `Importing ${totalToImport} questions to Firestore...` });
+          showToast(`Successfully imported ${totalToImport} questions via Firestore batch!`, "success");
+        }, { title: "Firestore Batch Import", message: `Writing ${totalToImport} questions in safe Firestore batches...` });
       } finally {
         busyLocks.delete("confirmBulkQuestionsImport");
+        const reBtn = document.getElementById("confirm-bulk-json-btn");
+        if (reBtn) reBtn.disabled = false;
       }
     };
 
