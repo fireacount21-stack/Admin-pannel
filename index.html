@@ -267,7 +267,6 @@
       addDoc,
       updateDoc,
       deleteDoc,
-      writeBatch,
       serverTimestamp
     } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
     import {
@@ -424,7 +423,6 @@
         notifications: [],
         certificates: [],
         admin_logs: [],
-        import_history: [],
         settings: {
           websiteName: "EXAMORA",
           websiteDescription: "Enterprise Examination & Assessment Management Platform",
@@ -464,8 +462,10 @@
         instructions: "Read every question carefully before answering."
       },
       examQuestionSearch: "",
+      examFilterClass: "",
+      editingExamId: null,
       examBuilderError: "",
-      certTab: "manual",
+      certTab: "create",
       certFilterText: "",
       certFilterType: "",
       certPreviewViewport: "desktop",
@@ -478,7 +478,7 @@
         certificateTitle: "Certificate of Achievement",
         certificateType: "Certificate of Achievement",
         courseOrExam: "",
-        description: "Awarded based on student academic performance and examination achievement.",
+        description: "Awarded for dedicated effort, academic commitment, and successful completion.",
         issueDate: new Date().toISOString().split("T")[0],
         certificateId: "EXM-" + Math.random().toString(36).substring(2, 8).toUpperCase(),
         remarks: "",
@@ -488,11 +488,6 @@
       },
       verifyCertIdInput: "",
       verifyCertResult: null,
-      selectedQuestionIds: [],
-      qbPage: 1,
-      qbPageSize: 15,
-      bulkDeletingQuestions: false,
-      bulkDeleteProgressText: "",
       aiGeneratedDrafts: []
     };
 
@@ -503,7 +498,6 @@
       { id: "questions", label: "Question Bank", path: "/admin/questions", icon: "help-circle" },
       { id: "questions-create", label: "Create Question", path: "/admin/questions/create", icon: "file-plus-2" },
       { id: "ai-generator", label: "AI Question Generator", path: "/admin/ai-generator", icon: "sparkles" },
-      { id: "ai-json-manager", label: "AI Question & JSON Manager", path: "/admin/ai-json-manager", icon: "file-json-2" },
       { id: "subjects", label: "Subjects & Chapters", path: "/admin/subjects", icon: "book-open" },
       { id: "exams", label: "Exam Management", path: "/admin/exams", icon: "clipboard-list" },
       { id: "exams-create", label: "Create Exam Builder", path: "/admin/exams/create", icon: "file-check-2" },
@@ -641,12 +635,88 @@
     // =========================================================================
     // 4. FIRESTORE DATA SYNC & IMMUTABLE AUDIT LOGGING
     // =========================================================================
+
+    const CLASS_1_TO_12_OPTIONS = [
+      "Class 1", "Class 2", "Class 3", "Class 4", "Class 5", "Class 6",
+      "Class 7", "Class 8", "Class 9", "Class 10", "Class 11", "Class 12"
+    ];
+
+    function normalizeClass1To12(rawVal) {
+      const clean = String(rawVal || "").trim();
+      if (!clean) return "";
+      const numMatch = clean.match(/^(?:class\s*)?(1[0-2]|[1-9])$/i);
+      if (numMatch) {
+        return `Class ${Number(numMatch[1])}`;
+      }
+      const exact = CLASS_1_TO_12_OPTIONS.find((c) => c.toLowerCase() === clean.toLowerCase());
+      return exact || "";
+    }
+
+    function parseScheduleDateTimeMs(dateStr, timeStr) {
+      if (!dateStr) return null;
+      const cleanDate = String(dateStr).trim();
+      const cleanTime = String(timeStr || "00:00").trim();
+      const isoAttempt = new Date(`${cleanDate}T${cleanTime.length === 5 ? cleanTime + ":00" : cleanTime}`).getTime();
+      if (!Number.isNaN(isoAttempt)) return isoAttempt;
+      const fallbackAttempt = new Date(`${cleanDate} ${cleanTime}`).getTime();
+      return Number.isNaN(fallbackAttempt) ? null : fallbackAttempt;
+    }
+
+    function evaluateScheduledExamStatus(exam, nowMs = Date.now()) {
+      const currentStatus = String(exam?.status || "Draft");
+      if (currentStatus === "Cancelled" || currentStatus === "Draft") {
+        return currentStatus;
+      }
+      const startMs = parseScheduleDateTimeMs(exam?.startDate, exam?.startTime);
+      const endMs = parseScheduleDateTimeMs(exam?.endDate, exam?.endTime);
+
+      if (endMs !== null && nowMs >= endMs) {
+        return "Completed";
+      }
+      if (startMs !== null && nowMs >= startMs) {
+        return "Active";
+      }
+      if (startMs !== null && nowMs < startMs) {
+        return "Scheduled";
+      }
+      return currentStatus;
+    }
+
+    async function reconcileScheduledExamsInFirestore(nowMs = Date.now()) {
+      // Evaluates due Scheduled/Active exams based on real timestamps and persists transitions in Firestore
+      // without resurrecting Cancelled or Draft exams.
+      const examsList = state.collections.exams || [];
+      let anyUpdated = false;
+
+      for (const ex of examsList) {
+        if (!ex?.id || ex.status === "Cancelled" || ex.status === "Draft") continue;
+        const computedStatus = evaluateScheduledExamStatus(ex, nowMs);
+        if (computedStatus && computedStatus !== ex.status) {
+          try {
+            await updateDoc(doc(db, "exams", ex.id), {
+              status: computedStatus,
+              autoTransitionedAt: serverTimestamp(),
+              updatedAt: serverTimestamp()
+            });
+            anyUpdated = true;
+          } catch (e) {
+            console.warn("Schedule status sync skipped for exam:", ex.id, e.message);
+          }
+        }
+      }
+
+      if (anyUpdated) {
+        const snap = await getDocs(collection(db, "exams"));
+        state.collections.exams = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      }
+    }
+
     async function syncAllFirestoreCollections(loaderMsg = "Fetching Firestore Records...") {
       return runFirebaseOperation(async () => {
         const colNames = [
           "users", "subjects", "chapters", "topics", "questions",
           "exams", "exam_attempts", "results", "study_materials",
-          "announcements", "notifications", "certificates", "admin_logs", "import_history"
+          "announcements", "notifications", "certificates", "admin_logs"
         ];
 
         await Promise.all(
@@ -669,6 +739,7 @@
           console.warn("Settings read warning:", setErr.message);
         }
 
+        await reconcileScheduledExamsInFirestore(Date.now());
         state.systemHealth.firestore = "Connected";
         state.lastSync = new Date().toLocaleTimeString();
         const badge = document.getElementById("notif-badge");
@@ -799,7 +870,6 @@
         case "questions": renderQuestionBankModule(vp); break;
         case "questions-create": renderCreateQuestion4StepModule(vp); break;
         case "ai-generator": renderAIGeneratorModule(vp); break;
-        case "ai-json-manager": renderAIQuestionJsonManagerModule(vp); break;
         case "subjects": renderSubjectsChaptersModule(vp); break;
         case "exams": renderExamsModule(vp); break;
         case "exams-create": renderExamBuilderModule(vp); break;
@@ -1466,203 +1536,28 @@
     // -------------------------------------------------------------------------
     // MODULE 5 & 6: QUESTION BANK + FIXED 4-STEP QUESTION CREATION WIZARD
     // -------------------------------------------------------------------------
-    function pruneSelectedQuestionIds() {
-      const validSet = new Set((state.collections.questions || []).map((q) => q.id));
-      state.selectedQuestionIds = (state.selectedQuestionIds || []).filter((id) => validSet.has(id));
-    }
-
-    window.toggleSelectAllPageQuestions = (checked) => {
-      pruneSelectedQuestionIds();
-      const allQs = state.collections.questions || [];
-      const pageSize = Number(state.qbPageSize || 15);
-      const totalPages = Math.max(1, Math.ceil(allQs.length / pageSize));
-      const curPage = Math.min(totalPages, Math.max(1, Number(state.qbPage || 1)));
-      const pageItems = allQs.slice((curPage - 1) * pageSize, curPage * pageSize);
-      const pageIds = pageItems.map((q) => q.id);
-
-      const currentSet = new Set(state.selectedQuestionIds || []);
-      if (checked) {
-        pageIds.forEach((id) => currentSet.add(id));
-      } else {
-        pageIds.forEach((id) => currentSet.delete(id));
-      }
-      state.selectedQuestionIds = Array.from(currentSet);
-      renderCurrentRoute();
-    };
-
-    window.selectAllEntireQuestionBank = () => {
-      state.selectedQuestionIds = (state.collections.questions || []).map((q) => q.id);
-      renderCurrentRoute();
-    };
-
-    window.clearQuestionSelection = () => {
-      state.selectedQuestionIds = [];
-      renderCurrentRoute();
-    };
-
-    window.toggleSingleQuestionSelection = (qId, checked) => {
-      const currentSet = new Set(state.selectedQuestionIds || []);
-      if (checked) currentSet.add(qId);
-      else currentSet.delete(qId);
-      state.selectedQuestionIds = Array.from(currentSet);
-      renderCurrentRoute();
-    };
-
-    window.setQuestionBankPage = (pageNum) => {
-      const allQs = state.collections.questions || [];
-      const totalPages = Math.max(1, Math.ceil(allQs.length / Number(state.qbPageSize || 15)));
-      state.qbPage = Math.min(totalPages, Math.max(1, Number(pageNum) || 1));
-      renderCurrentRoute();
-    };
-
-    async function deleteQuestionDocsInChunks(targetIds, modeLabel) {
-      if ((state.user?.email || "").trim().toLowerCase() !== SUPER_ADMIN_EMAIL) {
-        return showToast("Access Denied: Only authorized Super Admin can delete questions.", "danger");
-      }
-      const uniqueIds = Array.from(new Set((targetIds || []).filter(Boolean)));
-      if (!uniqueIds.length) {
-        return showToast("No questions selected to delete.", "warning");
-      }
-
-      const confirmMsg = modeLabel === "ALL"
-        ? `WARNING: You are about to permanently delete ALL ${uniqueIds.length} questions from the Question Bank. Exams, results, and certificates will NOT be deleted. Continue?`
-        : `Confirm deletion of ${uniqueIds.length} selected question(s) from the Question Bank?`;
-
-      if (!confirm(confirmMsg)) return;
-
-      state.bulkDeletingQuestions = true;
-      state.bulkDeleteProgressText = `Deleting 0 / ${uniqueIds.length} questions...`;
-      renderCurrentRoute();
-
-      try {
-        await runFirebaseOperation(async () => {
-          const chunkSize = 400;
-          let deletedSoFar = 0;
-
-          for (let i = 0; i < uniqueIds.length; i += chunkSize) {
-            const chunk = uniqueIds.slice(i, i + chunkSize);
-            const batch = writeBatch(db);
-            chunk.forEach((qid) => {
-              batch.delete(doc(db, "questions", qid));
-            });
-            await batch.commit();
-            deletedSoFar += chunk.length;
-            state.bulkDeleteProgressText = `Deleting ${deletedSoFar} / ${uniqueIds.length} questions...`;
-            const progEl = document.getElementById("qb-delete-progress");
-            if (progEl) progEl.textContent = state.bulkDeleteProgressText;
-          }
-
-          await logAdminAction(
-            modeLabel === "ALL" ? "DELETE_ALL_QUESTIONS_BATCH" : "DELETE_SELECTED_QUESTIONS_BATCH",
-            "QUESTIONS",
-            modeLabel,
-            "SUCCESS",
-            { deletedCount: uniqueIds.length }
-          );
-
-          state.selectedQuestionIds = (state.selectedQuestionIds || []).filter((id) => !uniqueIds.includes(id));
-          await syncAllFirestoreCollections("Refreshing Question Bank...");
-          showToast(`Successfully deleted ${uniqueIds.length} question(s) from Question Bank.`, "success");
-        }, {
-          title: modeLabel === "ALL" ? "Deleting All Questions" : "Deleting Selected Questions",
-          message: `Deleting ${uniqueIds.length} question(s) in safe Firestore batches...`
-        });
-      } finally {
-        state.bulkDeletingQuestions = false;
-        state.bulkDeleteProgressText = "";
-        renderCurrentRoute();
-      }
-    }
-
-    window.deleteSelectedQuestionsBatch = async () => {
-      if (state.bulkDeletingQuestions || busyLocks.has("deleteSelectedQuestionsBatch")) return;
-      busyLocks.add("deleteSelectedQuestionsBatch");
-      try {
-        await deleteQuestionDocsInChunks(state.selectedQuestionIds, "SELECTED");
-      } finally {
-        busyLocks.delete("deleteSelectedQuestionsBatch");
-      }
-    };
-
-    window.deleteAllQuestionsBatch = async () => {
-      if (state.bulkDeletingQuestions || busyLocks.has("deleteAllQuestionsBatch")) return;
-      busyLocks.add("deleteAllQuestionsBatch");
-      try {
-        const allIds = (state.collections.questions || []).map((q) => q.id);
-        await deleteQuestionDocsInChunks(allIds, "ALL");
-      } finally {
-        busyLocks.delete("deleteAllQuestionsBatch");
-      }
-    };
-
     function renderQuestionBankModule(vp) {
-      pruneSelectedQuestionIds();
-      const allQuestions = state.collections.questions || [];
-      const pageSize = Number(state.qbPageSize || 15);
-      const totalPages = Math.max(1, Math.ceil(allQuestions.length / pageSize));
-      const curPage = Math.min(totalPages, Math.max(1, Number(state.qbPage || 1)));
-      state.qbPage = curPage;
-
-      const startIdx = (curPage - 1) * pageSize;
-      const pageQuestions = allQuestions.slice(startIdx, startIdx + pageSize);
-
-      const selectedSet = new Set(state.selectedQuestionIds || []);
-      const selectedCount = selectedSet.size;
-      const allPageSelected = pageQuestions.length > 0 && pageQuestions.every((q) => selectedSet.has(q.id));
-      const allBankSelected = allQuestions.length > 0 && selectedCount === allQuestions.length;
-
+      const questions = state.collections.questions;
       vp.innerHTML = `
         <div class="flex flex-wrap items-center justify-between gap-4">
           <div>
             <h1 class="text-2xl font-extrabold">Question Bank &amp; Publishing Control</h1>
-            <p class="text-xs text-[#64748B]">Workflow: Draft → Pending Review → Approved → Published • Total: <strong>${allQuestions.length}</strong> • Selected: <strong class="text-[#2563EB]">${selectedCount}</strong></p>
+            <p class="text-xs text-[#64748B]">Workflow: Draft → Pending Review → Approved → Published</p>
           </div>
-          <div class="flex flex-wrap gap-2 text-xs">
-            ${selectedCount > 0 ? `
-              <button type="button" ${state.bulkDeletingQuestions ? "disabled" : ""} onclick="deleteSelectedQuestionsBatch()" class="px-3.5 py-2 rounded-xl bg-[#DC4545] text-white font-bold flex items-center gap-1.5 shadow cursor-pointer disabled:opacity-40">
-                <i data-lucide="trash-2" class="w-3.5 h-3.5"></i> Delete Selected (${selectedCount})
-              </button>
-              <button type="button" onclick="clearQuestionSelection()" class="px-3 py-2 rounded-xl border font-bold cursor-pointer">Clear Selection</button>
-            ` : ""}
-            <button type="button" ${!allQuestions.length || state.bulkDeletingQuestions ? "disabled" : ""} onclick="deleteAllQuestionsBatch()" class="px-3.5 py-2 rounded-xl bg-red-900 hover:bg-red-800 text-white font-bold flex items-center gap-1.5 shadow cursor-pointer disabled:opacity-40">
-              <i data-lucide="flame" class="w-3.5 h-3.5"></i> Delete All Questions (${allQuestions.length})
+          <div class="flex gap-2">
+            <button type="button" onclick="navigateTo('ai-generator')" class="px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer">
+              <i data-lucide="sparkles" class="w-4 h-4"></i> AI Generator
             </button>
-            <button type="button" onclick="navigateTo('ai-generator')" class="px-3.5 py-2 rounded-xl bg-indigo-600 text-white font-bold flex items-center gap-1.5 cursor-pointer">
-              <i data-lucide="sparkles" class="w-3.5 h-3.5"></i> AI Generator
-            </button>
-            <button type="button" onclick="navigateTo('questions-create')" class="px-3.5 py-2 rounded-xl bg-[#2563EB] text-white font-bold flex items-center gap-1.5 cursor-pointer">
-              <i data-lucide="plus" class="w-3.5 h-3.5"></i> Create Question
+            <button type="button" onclick="navigateTo('questions-create')" class="px-4 py-2 rounded-xl bg-[#2563EB] text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer">
+              <i data-lucide="plus" class="w-4 h-4"></i> Create Question
             </button>
           </div>
         </div>
-
-        ${state.bulkDeletingQuestions ? `
-          <div id="qb-delete-progress" class="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 text-xs font-bold text-[#B45309]">
-            ${escapeHtml(state.bulkDeleteProgressText || "Deleting questions...")}
-          </div>
-        ` : ""}
-
-        ${allPageSelected && allQuestions.length > pageQuestions.length && !allBankSelected ? `
-          <div class="p-3 rounded-xl bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800 flex flex-wrap items-center justify-between gap-2 text-xs">
-            <span>All <strong>${pageQuestions.length}</strong> questions on Page ${curPage} are selected.</span>
-            <button type="button" onclick="selectAllEntireQuestionBank()" class="px-3 py-1 rounded-lg bg-[#2563EB] text-white font-bold cursor-pointer">
-              Select All ${allQuestions.length} Questions Across Entire Bank
-            </button>
-          </div>
-        ` : allBankSelected && allQuestions.length > 0 ? `
-          <div class="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 flex flex-wrap items-center justify-between gap-2 text-xs">
-            <span>All <strong>${allQuestions.length}</strong> questions in the entire Question Bank are selected.</span>
-            <button type="button" onclick="clearQuestionSelection()" class="px-3 py-1 rounded-lg border font-bold cursor-pointer">Deselect All</button>
-          </div>
-        ` : ""}
 
         <div class="bg-white dark:bg-[#101B32] border border-[#E2E8F0] dark:border-slate-800 rounded-2xl p-5 shadow-sm overflow-x-auto">
           <table class="w-full text-left text-xs">
             <thead>
               <tr class="border-b border-[#E2E8F0] dark:border-slate-800 text-[#64748B] uppercase">
-                <th class="py-3 px-3 w-10">
-                  <input id="qb-select-all-cb" type="checkbox" aria-label="Select All Questions on Current Page" ${allPageSelected ? "checked" : ""} onchange="toggleSelectAllPageQuestions(this.checked)" class="w-4 h-4 rounded cursor-pointer" />
-                </th>
                 <th class="py-3 px-3">Question Preview</th>
                 <th class="py-3 px-3">Subject / Chapter</th>
                 <th class="py-3 px-3">Type</th>
@@ -1673,43 +1568,27 @@
               </tr>
             </thead>
             <tbody class="divide-y divide-[#E2E8F0] dark:divide-slate-800">
-              ${pageQuestions.length ? pageQuestions.map((q) => {
-                const isChecked = selectedSet.has(q.id);
-                return `
-                  <tr class="${isChecked ? "bg-blue-50/50 dark:bg-blue-950/20" : ""}">
-                    <td class="py-3 px-3">
-                      <input type="checkbox" aria-label="Select question" ${isChecked ? "checked" : ""} onchange="toggleSingleQuestionSelection('${q.id}', this.checked)" class="w-4 h-4 rounded cursor-pointer" />
-                    </td>
-                    <td class="py-3 px-3 max-w-xs">
-                      <div class="font-bold truncate">${escapeHtml(q.title || "Untitled")}</div>
-                      <div class="text-[#64748B] truncate">${escapeHtml(q.questionText || "")}</div>
-                    </td>
-                    <td class="py-3 px-3">${escapeHtml(q.subjectName || "-")} / ${escapeHtml(q.chapterName || "-")}</td>
-                    <td class="py-3 px-3">${escapeHtml(q.questionType || "MCQ")}</td>
-                    <td class="py-3 px-3">${escapeHtml(q.difficulty || "Medium")}</td>
-                    <td class="py-3 px-3 font-bold">+${q.marks || 1} / -${q.negativeMarks || 0}</td>
-                    <td class="py-3 px-3">${statusBadge(q.status || "Draft")}</td>
-                    <td class="py-3 px-3 text-right space-x-1">
-                      <button type="button" onclick="previewQuestionModal('${q.id}')" class="px-2 py-1 rounded bg-slate-200 dark:bg-slate-800 font-semibold cursor-pointer">Preview</button>
-                      <button type="button" onclick="updateQuestionStatus('${q.id}', 'Approved')" class="px-2 py-1 rounded bg-[#16A36A]/15 text-[#16A36A] font-semibold cursor-pointer">Approve</button>
-                      <button type="button" onclick="updateQuestionStatus('${q.id}', 'Published')" class="px-2 py-1 rounded bg-[#2563EB]/15 text-[#2563EB] font-semibold cursor-pointer">Publish</button>
-                      <button type="button" onclick="deleteRecord('questions', '${q.id}', 'QUESTIONS')" class="px-2 py-1 rounded bg-[#DC4545]/15 text-[#DC4545] font-semibold cursor-pointer">Delete</button>
-                    </td>
-                  </tr>
-                `;
-              }).join("") : `<tr><td colspan="8" class="py-8 text-center text-[#64748B]">No questions in Question Bank yet.</td></tr>`}
+              ${questions.length ? questions.map((q) => `
+                <tr>
+                  <td class="py-3 px-3 max-w-xs">
+                    <div class="font-bold truncate">${escapeHtml(q.title || "Untitled")}</div>
+                    <div class="text-[#64748B] truncate">${escapeHtml(q.questionText || "")}</div>
+                  </td>
+                  <td class="py-3 px-3">${escapeHtml(q.subjectName || "-")} / ${escapeHtml(q.chapterName || "-")}</td>
+                  <td class="py-3 px-3">${escapeHtml(q.questionType || "MCQ")}</td>
+                  <td class="py-3 px-3">${escapeHtml(q.difficulty || "Medium")}</td>
+                  <td class="py-3 px-3 font-bold">+${q.marks || 1} / -${q.negativeMarks || 0}</td>
+                  <td class="py-3 px-3">${statusBadge(q.status || "Draft")}</td>
+                  <td class="py-3 px-3 text-right space-x-1">
+                    <button type="button" onclick="previewQuestionModal('${q.id}')" class="px-2 py-1 rounded bg-slate-200 dark:bg-slate-800 font-semibold cursor-pointer">Preview</button>
+                    <button type="button" onclick="updateQuestionStatus('${q.id}', 'Approved')" class="px-2 py-1 rounded bg-[#16A36A]/15 text-[#16A36A] font-semibold cursor-pointer">Approve</button>
+                    <button type="button" onclick="updateQuestionStatus('${q.id}', 'Published')" class="px-2 py-1 rounded bg-[#2563EB]/15 text-[#2563EB] font-semibold cursor-pointer">Publish</button>
+                    <button type="button" onclick="deleteRecord('questions', '${q.id}', 'QUESTIONS')" class="px-2 py-1 rounded bg-[#DC4545]/15 text-[#DC4545] font-semibold cursor-pointer">Delete</button>
+                  </td>
+                </tr>
+              `).join("") : `<tr><td colspan="7" class="py-8 text-center text-[#64748B]">No questions in Question Bank yet.</td></tr>`}
             </tbody>
           </table>
-
-          ${totalPages > 1 ? `
-            <div class="pt-4 mt-3 border-t border-[#E2E8F0] dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs">
-              <span class="text-[#64748B]">Page <strong>${curPage}</strong> of <strong>${totalPages}</strong> (Showing ${startIdx + 1}–${Math.min(allQuestions.length, startIdx + pageSize)} of ${allQuestions.length})</span>
-              <div class="flex gap-1.5">
-                <button type="button" ${curPage <= 1 ? "disabled" : ""} onclick="setQuestionBankPage(${curPage - 1})" class="px-3 py-1.5 rounded-lg border font-bold disabled:opacity-40 cursor-pointer">← Prev</button>
-                <button type="button" ${curPage >= totalPages ? "disabled" : ""} onclick="setQuestionBankPage(${curPage + 1})" class="px-3 py-1.5 rounded-lg border font-bold disabled:opacity-40 cursor-pointer">Next →</button>
-              </div>
-            </div>
-          ` : ""}
         </div>
       `;
     }
@@ -2116,65 +1995,198 @@
     // MODULE 8 & 9: EXAMS & EXAM BUILDER
     // -------------------------------------------------------------------------
     function renderExamsModule(vp) {
-      const exams = state.collections.exams;
+      const filterCls = normalizeClass1To12(state.examFilterClass);
+      const rawExams = state.collections.exams || [];
+      const exams = rawExams.filter((e) => {
+        if (!filterCls) return true;
+        return normalizeClass1To12(e.className) === filterCls;
+      });
+
       vp.innerHTML = `
-        <div class="flex items-center justify-between">
+        <div class="flex flex-wrap items-center justify-between gap-4">
           <div>
-            <h1 class="text-2xl font-extrabold">Exam Management &amp; Delivery Control</h1>
-            <p class="text-xs text-[#64748B]">Control exam lifecycle: Draft → Scheduled → Published → Ongoing → Completed / Cancelled.</p>
+            <h1 class="text-2xl font-extrabold">Exam Management &amp; Automatic Scheduling</h1>
+            <p class="text-xs text-[#64748B]">Class 1–12 question papers • Automatic Start/End time scheduling • Draft, Scheduled, Active, Completed &amp; Cancelled states.</p>
           </div>
-          <button type="button" onclick="navigateTo('exams-create')" class="px-4 py-2 rounded-xl bg-[#2563EB] text-white text-xs font-bold cursor-pointer">+ Launch Exam Builder</button>
+          <div class="flex flex-wrap items-center gap-2 text-xs">
+            <select id="exam-list-class-filter" onchange="state.examFilterClass=this.value; renderCurrentRoute()" class="px-3 py-2 rounded-xl border border-[#E2E8F0] dark:border-slate-700 bg-white dark:bg-[#101B32] font-bold">
+              <option value="">All Classes (1–12)</option>
+              ${CLASS_1_TO_12_OPTIONS.map((c) => `<option value="${c}" ${filterCls === c ? "selected" : ""}>${c}</option>`).join("")}
+            </select>
+            <button type="button" onclick="syncAllFirestoreCollections('Syncing Exam Schedules...').then(renderCurrentRoute)" class="px-3.5 py-2 rounded-xl border border-[#E2E8F0] dark:border-slate-700 bg-white dark:bg-[#101B32] font-bold cursor-pointer">Sync Now</button>
+            <button type="button" onclick="startNewExamBuilder()" class="px-4 py-2 rounded-xl bg-[#2563EB] text-white font-bold cursor-pointer">+ Create Class-Wise Exam</button>
+          </div>
         </div>
+
         <div class="bg-white dark:bg-[#101B32] border border-[#E2E8F0] dark:border-slate-800 rounded-2xl p-5 shadow-sm overflow-x-auto">
           <table class="w-full text-left text-xs">
             <thead>
               <tr class="border-b border-[#E2E8F0] dark:border-slate-800 text-[#64748B] uppercase">
-                <th class="py-3 px-3">Exam Name</th>
-                <th class="py-3 px-3">Class / Subject</th>
-                <th class="py-3 px-3">Questions</th>
-                <th class="py-3 px-3">Total Marks</th>
+                <th class="py-3 px-3">Class</th>
+                <th class="py-3 px-3">Exam / Subject</th>
+                <th class="py-3 px-3">Schedule Window</th>
+                <th class="py-3 px-3">Duration &amp; Marks</th>
                 <th class="py-3 px-3">Status</th>
                 <th class="py-3 px-3 text-right">Controls</th>
               </tr>
             </thead>
             <tbody class="divide-y divide-[#E2E8F0] dark:divide-slate-800">
-              ${exams.length ? exams.map((e) => `
-                <tr>
-                  <td class="py-3 px-3 font-bold">${escapeHtml(e.title)}</td>
-                  <td class="py-3 px-3">${escapeHtml(e.className || "-")} • ${escapeHtml(e.subjectName || "-")}</td>
-                  <td class="py-3 px-3">${e.questionIds?.length || 0}</td>
-                  <td class="py-3 px-3 font-bold">${e.totalMarks || 0}</td>
-                  <td class="py-3 px-3">${statusBadge(e.status || "Draft")}</td>
-                  <td class="py-3 px-3 text-right space-x-1">
-                    <button type="button" onclick="updateExamStatus('${e.id}', 'Published')" class="px-2 py-1 rounded bg-[#16A36A]/15 text-[#16A36A] font-semibold cursor-pointer">Publish</button>
-                    <button type="button" onclick="updateExamStatus('${e.id}', 'Paused')" class="px-2 py-1 rounded bg-[#E59A23]/15 text-[#E59A23] font-semibold cursor-pointer">Pause</button>
-                    <button type="button" onclick="updateExamStatus('${e.id}', 'Completed')" class="px-2 py-1 rounded bg-indigo-500/15 text-indigo-500 font-semibold cursor-pointer">Complete</button>
-                    <button type="button" onclick="deleteRecord('exams', '${e.id}', 'EXAMS')" class="px-2 py-1 rounded bg-[#DC4545]/15 text-[#DC4545] font-semibold cursor-pointer">Delete</button>
-                  </td>
-                </tr>
-              `).join("") : `<tr><td colspan="6" class="py-8 text-center text-[#64748B]">No exams created yet.</td></tr>`}
+              ${exams.length ? exams.map((e) => {
+                const displayCls = normalizeClass1To12(e.className) || e.className || "Unassigned";
+                const effStatus = evaluateScheduledExamStatus(e, Date.now());
+                const isCancelled = effStatus === "Cancelled";
+                return `
+                  <tr>
+                    <td class="py-3 px-3 font-extrabold text-[#2563EB]">${escapeHtml(displayCls)}</td>
+                    <td class="py-3 px-3">
+                      <div class="font-bold">${escapeHtml(e.title || "Untitled Exam")}</div>
+                      <div class="text-[#64748B]">Subject: ${escapeHtml(e.subjectName || "-")} • Qs: ${e.questionIds?.length || 0}</div>
+                    </td>
+                    <td class="py-3 px-3 font-mono text-[11px]">
+                      <div>Start: ${escapeHtml(e.startDate || "-")} ${escapeHtml(e.startTime || "")}</div>
+                      <div>End: ${escapeHtml(e.endDate || "-")} ${escapeHtml(e.endTime || "")}</div>
+                    </td>
+                    <td class="py-3 px-3 font-bold">${Number(e.durationMinutes || 0)}m • ${Number(e.totalMarks || 0)} Marks</td>
+                    <td class="py-3 px-3">${statusBadge(effStatus)}</td>
+                    <td class="py-3 px-3 text-right space-x-1 whitespace-nowrap">
+                      <button type="button" onclick="viewExamDetailsModal('${e.id}')" class="px-2 py-1 rounded bg-slate-200 dark:bg-slate-800 font-semibold cursor-pointer">Details</button>
+                      <button type="button" onclick="openExamForEditOrReschedule('${e.id}')" class="px-2 py-1 rounded bg-[#2563EB]/15 text-[#2563EB] font-semibold cursor-pointer">Edit / Reschedule</button>
+                      ${!isCancelled ? `<button type="button" onclick="updateExamStatus('${e.id}', 'Cancelled')" class="px-2 py-1 rounded bg-[#DC4545]/15 text-[#DC4545] font-semibold cursor-pointer">Cancel Exam</button>` : ""}
+                      <button type="button" onclick="deleteRecord('exams', '${e.id}', 'EXAMS')" class="px-2 py-1 rounded bg-red-950/20 text-[#DC4545] font-semibold cursor-pointer">Delete</button>
+                    </td>
+                  </tr>
+                `;
+              }).join("") : `<tr><td colspan="6" class="py-8 text-center text-[#64748B]">No exams found for the selected filter.</td></tr>`}
             </tbody>
           </table>
         </div>
       `;
     }
 
+    window.startNewExamBuilder = () => {
+      state.editingExamId = null;
+      state.examBuilderError = "";
+      state.examDraft = {
+        title: "",
+        description: "",
+        category: "Class Examination",
+        className: "",
+        subjectId: "",
+        subjectName: "",
+        chapterId: "",
+        questionIds: [],
+        totalMarks: 0,
+        passingMarks: 33,
+        marksPerQuestion: 1,
+        negativeMarking: 0,
+        durationMinutes: 30,
+        startDate: "",
+        startTime: "",
+        endDate: "",
+        endTime: "",
+        status: "Scheduled",
+        maxAttempts: 1,
+        randomQuestionOrder: true,
+        randomOptionOrder: true,
+        allowReview: true,
+        autoSubmit: true,
+        resultVisibility: "After Admin Approval",
+        instructions: "Read every question carefully before answering."
+      };
+      navigateTo("exams-create");
+    };
+
+    window.openExamForEditOrReschedule = (examId) => {
+      const ex = (state.collections.exams || []).find((item) => item.id === examId);
+      if (!ex) return;
+      state.editingExamId = ex.id;
+      state.examBuilderError = "";
+      state.examDraft = {
+        ...state.examDraft,
+        title: ex.title || "",
+        description: ex.description || "",
+        category: ex.category || "Class Examination",
+        className: normalizeClass1To12(ex.className) || ex.className || "",
+        subjectId: ex.subjectId || ex.subjectName || "",
+        subjectName: ex.subjectName || ex.subjectId || "",
+        chapterId: ex.chapterId || "",
+        questionIds: Array.isArray(ex.questionIds) ? Array.from(new Set(ex.questionIds)) : [],
+        totalMarks: Number(ex.totalMarks || 0),
+        passingMarks: Number(ex.passingMarks || 0),
+        marksPerQuestion: Number(ex.marksPerQuestion || 1),
+        negativeMarking: Number(ex.negativeMarking || 0),
+        durationMinutes: Number(ex.durationMinutes || 30),
+        startDate: ex.startDate || "",
+        startTime: ex.startTime || "",
+        endDate: ex.endDate || "",
+        endTime: ex.endTime || "",
+        status: ex.status || "Scheduled",
+        maxAttempts: Number(ex.maxAttempts || 1),
+        instructions: ex.instructions || "Read every question carefully before answering."
+      };
+      recalculateExamMarks();
+      navigateTo("exams-create");
+    };
+
+    window.viewExamDetailsModal = (examId) => {
+      const ex = (state.collections.exams || []).find((item) => item.id === examId);
+      if (!ex) return;
+      const qList = (ex.questionIds || []).map((qid, idx) => {
+        const qObj = (state.collections.questions || []).find((q) => q.id === qid);
+        return `<div class="p-2.5 rounded-lg bg-[#F4F7FC] dark:bg-slate-900 border dark:border-slate-800 flex justify-between gap-2">
+          <span class="truncate"><strong>Q${idx + 1}.</strong> ${escapeHtml(qObj?.questionText || qObj?.title || qid)}</span>
+          <span class="font-bold text-[#2563EB] shrink-0">+${Number(qObj?.marks || 1)}</span>
+        </div>`;
+      }).join("");
+
+      openModal(
+        `Exam Details • ${escapeHtml(ex.title || "Exam")}`,
+        `<div class="space-y-3 text-xs">
+          <div class="grid grid-cols-2 gap-2 p-3 rounded-xl bg-[#F4F7FC] dark:bg-slate-900">
+            <div><strong>Class:</strong> ${escapeHtml(normalizeClass1To12(ex.className) || ex.className || "-")}</div>
+            <div><strong>Subject:</strong> ${escapeHtml(ex.subjectName || "-")}</div>
+            <div><strong>Status:</strong> ${escapeHtml(evaluateScheduledExamStatus(ex, Date.now()))}</div>
+            <div><strong>Duration &amp; Marks:</strong> ${Number(ex.durationMinutes || 0)} mins • ${Number(ex.totalMarks || 0)} Marks</div>
+            <div><strong>Start:</strong> ${escapeHtml(ex.startDate || "-")} ${escapeHtml(ex.startTime || "")}</div>
+            <div><strong>End:</strong> ${escapeHtml(ex.endDate || "-")} ${escapeHtml(ex.endTime || "")}</div>
+          </div>
+          <div class="font-bold">Question Paper (${(ex.questionIds || []).length} Questions):</div>
+          <div class="space-y-1.5 max-h-60 overflow-y-auto">${qList || `<p class="text-[#64748B]">No questions attached.</p>`}</div>
+        </div>`,
+        `<button type="button" onclick="openExamForEditOrReschedule('${ex.id}')" class="px-4 py-2 rounded-lg bg-[#2563EB] text-white text-xs font-bold cursor-pointer">Edit / Reschedule</button>
+         <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-lg border text-xs font-semibold cursor-pointer">Close</button>`
+      );
+    };
+
     window.updateExamStatus = async (id, status) => {
+      if ((state.user?.email || "").trim().toLowerCase() !== SUPER_ADMIN_EMAIL) {
+        return showToast("Only authorized Super Admin can update exam status.", "danger");
+      }
+      if (status === "Cancelled" && !confirm("Cancel this exam? A Cancelled exam will not become Active automatically.")) {
+        return;
+      }
       await runFirebaseOperation(async () => {
-        await updateDoc(doc(db, "exams", id), { status, updatedAt: serverTimestamp() });
+        const updatePayload = {
+          status,
+          updatedAt: serverTimestamp()
+        };
+        if (status === "Cancelled") {
+          updatePayload.cancelledAt = serverTimestamp();
+        }
+        await updateDoc(doc(db, "exams", id), updatePayload);
         await logAdminAction(`EXAM_${status.toUpperCase()}`, "EXAMS", id);
         await syncAllFirestoreCollections("Loading Exams...");
         renderCurrentRoute();
         showToast(`Exam status set to ${status}.`, "success");
-      }, { title: "Updating Exam", message: "Updating Records in Firestore..." });
+      }, { title: "Updating Exam", message: "Updating Exam Status in Firestore..." });
     };
 
     function captureExamBuilderInputs() {
       const d = state.examDraft;
       const g = (id) => document.getElementById(id);
+      if (g("eb-class")) d.className = g("eb-class").value;
       if (g("eb-title")) d.title = g("eb-title").value;
       if (g("eb-desc")) d.description = g("eb-desc").value;
-      if (g("eb-class")) d.className = g("eb-class").value;
       if (g("eb-subject")) {
         d.subjectId = g("eb-subject").value;
         d.subjectName = g("eb-subject").value;
@@ -2196,7 +2208,7 @@
       state.examDraft.questionIds = uniqueIds;
       let sum = 0;
       uniqueIds.forEach((qid) => {
-        const found = state.collections.questions.find((q) => q.id === qid);
+        const found = (state.collections.questions || []).find((q) => q.id === qid);
         sum += Number(found?.marks || state.examDraft.marksPerQuestion || 1);
       });
       state.examDraft.totalMarks = sum;
@@ -2204,10 +2216,13 @@
 
     window.selectAllFilteredExamQuestions = () => {
       captureExamBuilderInputs();
+      const selectedCls = normalizeClass1To12(state.examDraft.className);
       const qSearch = (state.examQuestionSearch || "").trim().toLowerCase();
       const filtered = (state.collections.questions || [])
         .filter((q) => ["Approved", "Published", "Draft"].includes(q.status))
         .filter((q) => {
+          const qCls = normalizeClass1To12(q.className);
+          if (selectedCls && qCls && qCls !== selectedCls) return false;
           if (!qSearch) return true;
           return (q.title || "").toLowerCase().includes(qSearch)
             || (q.questionText || "").toLowerCase().includes(qSearch)
@@ -2229,14 +2244,47 @@
       renderCurrentRoute();
     };
 
+    window.previewDraftQuestionPaperModal = () => {
+      captureExamBuilderInputs();
+      recalculateExamMarks();
+      const d = state.examDraft;
+      const clsNorm = normalizeClass1To12(d.className) || "Class Not Selected";
+      const qObjs = (d.questionIds || []).map((qid) => (state.collections.questions || []).find((q) => q.id === qid)).filter(Boolean);
+
+      openModal(
+        `Question Paper Preview • ${escapeHtml(clsNorm)}`,
+        `<div class="space-y-3 text-xs">
+          <div class="p-3 rounded-xl bg-[#F4F7FC] dark:bg-slate-900 flex flex-wrap justify-between gap-2 font-bold">
+            <span>Class: ${escapeHtml(clsNorm)}</span>
+            <span>Exam: ${escapeHtml(d.title || "Untitled Exam")}</span>
+            <span>Questions: ${qObjs.length}</span>
+            <span>Total Marks: ${d.totalMarks}</span>
+          </div>
+          <div class="space-y-2 max-h-72 overflow-y-auto">
+            ${qObjs.length ? qObjs.map((q, i) => `
+              <div class="p-3 rounded-xl border dark:border-slate-800 space-y-1">
+                <div class="font-bold">Q${i + 1}. ${escapeHtml(q.questionText || q.title || "")} <span class="text-[#2563EB]">(+${Number(q.marks || 1)})</span></div>
+                ${Array.isArray(q.options) && q.options.length ? `<div class="text-[#64748B] pl-3">${q.options.map((o, idx) => `${String.fromCharCode(65 + idx)}: ${escapeHtml(o)}`).join(" | ")}</div>` : ""}
+              </div>
+            `).join("") : `<p class="text-[#64748B] text-center py-6">No questions added yet.</p>`}
+          </div>
+        </div>`,
+        `<button type="button" onclick="closeModal()" class="px-4 py-2 rounded-lg bg-[#2563EB] text-white text-xs font-bold cursor-pointer">Close Preview</button>`
+      );
+    };
+
     function renderExamBuilderModule(vp) {
       captureExamBuilderInputs();
       recalculateExamMarks();
       const d = state.examDraft;
+      const currentCls = normalizeClass1To12(d.className);
       const qSearch = (state.examQuestionSearch || "").trim().toLowerCase();
-      const availableQs = state.collections.questions
+
+      const availableQs = (state.collections.questions || [])
         .filter((q) => ["Approved", "Published", "Draft"].includes(q.status))
         .filter((q) => {
+          const qCls = normalizeClass1To12(q.className);
+          if (currentCls && qCls && qCls !== currentCls) return false;
           if (!qSearch) return true;
           return (q.title || "").toLowerCase().includes(qSearch)
             || (q.questionText || "").toLowerCase().includes(qSearch)
@@ -2245,15 +2293,18 @@
 
       const selectedIdSet = new Set(d.questionIds || []);
       const selectedQuestionObjs = (state.collections.questions || []).filter((q) => selectedIdSet.has(q.id));
-      const statuses = ["Draft", "Scheduled", "Published", "Active", "Completed", "Cancelled"];
+      const statuses = ["Draft", "Scheduled", "Active", "Completed", "Cancelled"];
 
       vp.innerHTML = `
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h1 class="text-2xl font-extrabold">Exam Builder &amp; Exam Scheduler</h1>
-            <p class="text-xs text-[#64748B]">Create, schedule, and publish exams directly to Firestore for Student Panel sync.</p>
+            <h1 class="text-2xl font-extrabold">${state.editingExamId ? "Edit / Reschedule Class Exam" : "Class-Wise Exam Builder & Scheduler"}</h1>
+            <p class="text-xs text-[#64748B]">Select Class (1–12) first, attach questions, and configure automatic Start/End scheduling.</p>
           </div>
-          <button type="button" onclick="navigateTo('exams')" class="px-4 py-2 rounded-xl border text-xs font-semibold cursor-pointer">← Back to Exams</button>
+          <div class="flex gap-2">
+            <button type="button" onclick="previewDraftQuestionPaperModal()" class="px-4 py-2 rounded-xl border border-[#2563EB] text-[#2563EB] text-xs font-bold cursor-pointer">Preview Question Paper</button>
+            <button type="button" onclick="navigateTo('exams')" class="px-4 py-2 rounded-xl border text-xs font-semibold cursor-pointer">← Back to Exams</button>
+          </div>
         </div>
 
         <div class="bg-white dark:bg-[#101B32] border border-[#E2E8F0] dark:border-slate-800 rounded-2xl p-6 shadow-sm space-y-5 text-xs">
@@ -2264,70 +2315,78 @@
             </div>
           ` : ""}
 
+          <!-- Step 1: Select Class (Class 1 to Class 12 Mandatory) + Exam Name & Subject -->
           <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
-            <div class="md:col-span-2">
-              <label class="font-bold">Exam Title / Name *</label>
-              <input id="eb-title" type="text" value="${escapeHtml(d.title)}" oninput="captureExamBuilderInputs()" onchange="captureExamBuilderInputs()" placeholder="e.g., Mid-Term Physics Assessment" class="w-full mt-1 px-3.5 py-2.5 rounded-xl border dark:bg-slate-900 dark:border-slate-700" />
+            <div>
+              <label class="font-bold text-[#2563EB]">1. Select Class (Class 1–12) *</label>
+              <select id="eb-class" onchange="captureExamBuilderInputs(); renderCurrentRoute()" class="w-full mt-1 px-3.5 py-2.5 rounded-xl border-2 border-[#2563EB]/50 dark:bg-slate-900 dark:border-slate-700 font-bold">
+                <option value="">-- Choose Class (1 to 12) --</option>
+                ${CLASS_1_TO_12_OPTIONS.map((c) => `<option value="${c}" ${currentCls === c ? "selected" : ""}>${c}</option>`).join("")}
+              </select>
             </div>
             <div>
-              <label class="font-bold">Class</label>
-              <input id="eb-class" type="text" value="${escapeHtml(d.className)}" oninput="captureExamBuilderInputs()" onchange="captureExamBuilderInputs()" placeholder="e.g., Class 12" class="w-full mt-1 px-3.5 py-2.5 rounded-xl border dark:bg-slate-900 dark:border-slate-700" />
+              <label class="font-bold">Subject / Exam Title *</label>
+              <input id="eb-title" type="text" value="${escapeHtml(d.title)}" oninput="captureExamBuilderInputs()" placeholder="e.g., Hindi Annual Exam" class="w-full mt-1 px-3.5 py-2.5 rounded-xl border dark:bg-slate-900 dark:border-slate-700" />
             </div>
             <div>
-              <label class="font-bold">Subject</label>
-              <input id="eb-subject" type="text" value="${escapeHtml(d.subjectName || d.subjectId)}" oninput="captureExamBuilderInputs()" onchange="captureExamBuilderInputs()" placeholder="e.g., Physics" class="w-full mt-1 px-3.5 py-2.5 rounded-xl border dark:bg-slate-900 dark:border-slate-700" />
-            </div>
-          </div>
-
-          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 p-4 rounded-xl bg-[#F4F7FC] dark:bg-slate-900 border border-[#E2E8F0] dark:border-slate-800">
-            <div>
-              <label class="font-bold">Start Date</label>
-              <input id="eb-start-date" type="date" value="${escapeHtml(d.startDate || "")}" oninput="captureExamBuilderInputs()" onchange="captureExamBuilderInputs()" class="w-full mt-1 px-3 py-2 rounded-xl border bg-white dark:bg-slate-950 dark:border-slate-700" />
-            </div>
-            <div>
-              <label class="font-bold">Start Time</label>
-              <input id="eb-start-time" type="time" value="${escapeHtml(d.startTime || "")}" oninput="captureExamBuilderInputs()" onchange="captureExamBuilderInputs()" class="w-full mt-1 px-3 py-2 rounded-xl border bg-white dark:bg-slate-950 dark:border-slate-700" />
-            </div>
-            <div>
-              <label class="font-bold">End Date</label>
-              <input id="eb-end-date" type="date" value="${escapeHtml(d.endDate || "")}" oninput="captureExamBuilderInputs()" onchange="captureExamBuilderInputs()" class="w-full mt-1 px-3 py-2 rounded-xl border bg-white dark:bg-slate-950 dark:border-slate-700" />
-            </div>
-            <div>
-              <label class="font-bold">End Time</label>
-              <input id="eb-end-time" type="time" value="${escapeHtml(d.endTime || "")}" oninput="captureExamBuilderInputs()" onchange="captureExamBuilderInputs()" class="w-full mt-1 px-3 py-2 rounded-xl border bg-white dark:bg-slate-950 dark:border-slate-700" />
-            </div>
-          </div>
-
-          <div class="grid grid-cols-1 sm:grid-cols-4 gap-4">
-            <div>
-              <label class="font-bold">Duration (Minutes) *</label>
-              <input id="eb-duration" type="number" min="1" value="${Number(d.durationMinutes) || 60}" oninput="captureExamBuilderInputs()" onchange="captureExamBuilderInputs()" class="w-full mt-1 px-3 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700" />
-            </div>
-            <div>
-              <label class="font-bold">Passing Marks</label>
-              <input id="eb-passing" type="number" min="0" value="${Number(d.passingMarks) || 0}" oninput="captureExamBuilderInputs()" onchange="captureExamBuilderInputs()" class="w-full mt-1 px-3 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700" />
-            </div>
-            <div>
-              <label class="font-bold">Negative Marking</label>
-              <input id="eb-neg" type="number" min="0" step="0.25" value="${Number(d.negativeMarking) || 0}" oninput="captureExamBuilderInputs()" onchange="captureExamBuilderInputs()" class="w-full mt-1 px-3 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700" />
+              <label class="font-bold">Subject Name</label>
+              <input id="eb-subject" type="text" value="${escapeHtml(d.subjectName || d.subjectId)}" oninput="captureExamBuilderInputs()" placeholder="e.g., Hindi" class="w-full mt-1 px-3.5 py-2.5 rounded-xl border dark:bg-slate-900 dark:border-slate-700" />
             </div>
             <div>
               <label class="font-bold">Exam Status</label>
-              <select id="eb-status" onchange="captureExamBuilderInputs()" class="w-full mt-1 px-3 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700">
+              <select id="eb-status" onchange="captureExamBuilderInputs()" class="w-full mt-1 px-3.5 py-2.5 rounded-xl border dark:bg-slate-900 dark:border-slate-700">
                 ${statuses.map((st) => `<option value="${st}" ${d.status === st ? "selected" : ""}>${st}</option>`).join("")}
               </select>
             </div>
           </div>
 
-          <div>
-            <label class="font-bold">Exam Instructions</label>
-            <textarea id="eb-instructions" rows="2" oninput="captureExamBuilderInputs()" onchange="captureExamBuilderInputs()" class="w-full mt-1 px-3.5 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700">${escapeHtml(d.instructions || "")}</textarea>
+          <!-- Automatic Scheduling Window: Exam Date, Start Time, End Time, Duration -->
+          <div class="p-4 rounded-xl bg-[#F4F7FC] dark:bg-slate-900 border border-[#E2E8F0] dark:border-slate-800 space-y-3">
+            <div class="font-bold text-sm text-[#101B32] dark:text-white">Automatic Exam Scheduling (Start Time → Active, End Time → Completed)</div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+              <div>
+                <label class="font-bold">Exam Start Date *</label>
+                <input id="eb-start-date" type="date" value="${escapeHtml(d.startDate || "")}" oninput="captureExamBuilderInputs()" class="w-full mt-1 px-3 py-2 rounded-xl border bg-white dark:bg-slate-950 dark:border-slate-700" />
+              </div>
+              <div>
+                <label class="font-bold">Start Time *</label>
+                <input id="eb-start-time" type="time" value="${escapeHtml(d.startTime || "")}" oninput="captureExamBuilderInputs()" class="w-full mt-1 px-3 py-2 rounded-xl border bg-white dark:bg-slate-950 dark:border-slate-700" />
+              </div>
+              <div>
+                <label class="font-bold">End Date *</label>
+                <input id="eb-end-date" type="date" value="${escapeHtml(d.endDate || d.startDate || "")}" oninput="captureExamBuilderInputs()" class="w-full mt-1 px-3 py-2 rounded-xl border bg-white dark:bg-slate-950 dark:border-slate-700" />
+              </div>
+              <div>
+                <label class="font-bold">End Time *</label>
+                <input id="eb-end-time" type="time" value="${escapeHtml(d.endTime || "")}" oninput="captureExamBuilderInputs()" class="w-full mt-1 px-3 py-2 rounded-xl border bg-white dark:bg-slate-950 dark:border-slate-700" />
+              </div>
+              <div>
+                <label class="font-bold">Duration (Minutes) *</label>
+                <input id="eb-duration" type="number" min="1" value="${Number(d.durationMinutes) || 30}" oninput="captureExamBuilderInputs()" class="w-full mt-1 px-3 py-2 rounded-xl border bg-white dark:bg-slate-950 dark:border-slate-700" />
+              </div>
+            </div>
           </div>
 
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div>
+              <label class="font-bold">Passing Marks</label>
+              <input id="eb-passing" type="number" min="0" value="${Number(d.passingMarks) || 0}" oninput="captureExamBuilderInputs()" class="w-full mt-1 px-3 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700" />
+            </div>
+            <div>
+              <label class="font-bold">Negative Marking</label>
+              <input id="eb-neg" type="number" min="0" step="0.25" value="${Number(d.negativeMarking) || 0}" oninput="captureExamBuilderInputs()" class="w-full mt-1 px-3 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700" />
+            </div>
+            <div>
+              <label class="font-bold">Exam Instructions</label>
+              <input id="eb-instructions" type="text" value="${escapeHtml(d.instructions || "")}" oninput="captureExamBuilderInputs()" class="w-full mt-1 px-3 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700" />
+            </div>
+          </div>
+
+          <!-- Question Paper Selection -->
           <div class="space-y-3 pt-2 border-t border-[#E2E8F0] dark:border-slate-800">
             <div class="flex flex-wrap items-center justify-between gap-3">
               <div class="font-bold text-sm">
-                Selected: <span class="text-[#2563EB]">${d.questionIds.length}</span> / Available: <span>${availableQs.length}</span> • Total Marks: <span class="text-[#16A36A]">${d.totalMarks}</span>
+                Class: <span class="text-[#2563EB]">${escapeHtml(currentCls || "Not Selected")}</span> • Selected: <span class="text-[#2563EB]">${d.questionIds.length}</span> / Available: <span>${availableQs.length}</span> • Total Marks: <span class="text-[#16A36A]">${d.totalMarks}</span>
               </div>
               <div class="flex flex-wrap items-center gap-2">
                 <button type="button" onclick="selectAllFilteredExamQuestions()" class="px-3 py-1.5 rounded-lg bg-[#2563EB] text-white font-bold cursor-pointer">Select All Questions (${availableQs.length})</button>
@@ -2343,7 +2402,7 @@
                   <label class="flex items-center justify-between p-2.5 rounded-xl border ${checked ? "border-[#2563EB] bg-[#2563EB]/5" : "dark:border-slate-800"} cursor-pointer">
                     <div class="flex items-center gap-2.5 min-w-0">
                       <input type="checkbox" ${checked ? "checked" : ""} onchange="toggleExamQuestion('${q.id}')" />
-                      <span class="truncate"><strong>${escapeHtml(q.title || "Untitled")}</strong>: ${escapeHtml(q.questionText || "")}</span>
+                      <span class="truncate"><strong>[${escapeHtml(normalizeClass1To12(q.className) || "General")}] ${escapeHtml(q.title || "Untitled")}</strong>: ${escapeHtml(q.questionText || "")}</span>
                     </div>
                     <span class="font-bold text-[#2563EB] shrink-0 ml-2">+${Number(q.marks || 1)} Marks</span>
                   </label>
@@ -2353,7 +2412,7 @@
 
             ${selectedQuestionObjs.length ? `
               <div class="p-3.5 rounded-xl bg-[#F4F7FC] dark:bg-slate-900 border border-[#E2E8F0] dark:border-slate-800 space-y-2">
-                <div class="font-bold">Selected Questions Summary Before Saving (${selectedQuestionObjs.length}):</div>
+                <div class="font-bold">Selected Question Paper Summary (${selectedQuestionObjs.length} Questions):</div>
                 <div class="max-h-36 overflow-y-auto space-y-1">
                   ${selectedQuestionObjs.map((sq, i) => `
                     <div class="flex items-center justify-between gap-2 py-1 border-b border-slate-200/70 dark:border-slate-800 last:border-0">
@@ -2367,10 +2426,9 @@
           </div>
 
           <div class="flex flex-wrap gap-3 pt-3 border-t border-[#E2E8F0] dark:border-slate-800">
-            <button type="button" onclick="saveBuiltExam('Draft')" class="px-5 py-2.5 rounded-xl border font-bold cursor-pointer">Save as Draft</button>
-            <button type="button" onclick="saveBuiltExam('Scheduled')" class="px-5 py-2.5 rounded-xl bg-[#E59A23] text-white font-bold cursor-pointer">Schedule Exam</button>
-            <button type="button" onclick="saveBuiltExam('Active')" class="px-5 py-2.5 rounded-xl bg-[#2563EB] text-white font-bold cursor-pointer">Save as Active</button>
-            <button type="button" onclick="saveBuiltExam('Published')" class="px-5 py-2.5 rounded-xl bg-[#16A36A] text-white font-bold cursor-pointer">Publish Exam</button>
+            <button type="button" onclick="saveBuiltExam('Draft')" class="px-5 py-2.5 rounded-xl border font-bold cursor-pointer">Save Draft</button>
+            <button type="button" onclick="saveBuiltExam('Scheduled')" class="px-5 py-2.5 rounded-xl bg-[#16A36A] text-white font-bold cursor-pointer">${state.editingExamId ? "Update & Reschedule Exam" : "Schedule Exam (Auto Active/Complete)"}</button>
+            <button type="button" onclick="saveBuiltExam('Cancelled')" class="px-5 py-2.5 rounded-xl bg-[#DC4545] text-white font-bold cursor-pointer">Cancel Exam</button>
           </div>
         </div>
       `;
@@ -2395,33 +2453,47 @@
       captureExamBuilderInputs();
       recalculateExamMarks();
       const d = state.examDraft;
+      const clsNorm = normalizeClass1To12(d.className);
       const cleanTitle = String(d.title || "").trim();
 
+      if (!clsNorm) {
+        return "Please select a valid Class from Class 1 to Class 12 before saving or scheduling an exam.";
+      }
       if (!cleanTitle) {
-        return "Exam Title is required. Please enter a valid Exam Title.";
+        return "Exam Title / Subject is required.";
       }
       if (!d.durationMinutes || Number(d.durationMinutes) <= 0) {
         return "Exam Duration must be greater than 0 minutes.";
       }
-      if (d.startDate && d.endDate) {
-        const startStr = `${d.startDate}T${d.startTime || "00:00"}`;
-        const endStr = `${d.endDate}T${d.endTime || "23:59"}`;
-        if (new Date(endStr).getTime() < new Date(startStr).getTime()) {
-          return "End Date/Time cannot be earlier than Start Date/Time.";
+      if (targetStatus === "Scheduled") {
+        if (!d.startDate || !d.startTime) {
+          return "Start Date and Start Time are required to schedule an exam.";
         }
-      }
-      if (targetStatus === "Scheduled" && !d.startDate) {
-        return "Please select a Start Date to schedule the exam.";
-      }
-      if (["Published", "Active"].includes(targetStatus) && (!d.questionIds || d.questionIds.length === 0)) {
-        return "Please select at least 1 question before publishing or activating an exam.";
+        const startMs = parseScheduleDateTimeMs(d.startDate, d.startTime);
+        const endDateVal = d.endDate || d.startDate;
+        const endMs = d.endTime ? parseScheduleDateTimeMs(endDateVal, d.endTime) : (startMs + Number(d.durationMinutes) * 60000);
+        if (startMs === null || endMs === null || endMs <= startMs) {
+          return "End Date/Time must be later than Start Date/Time.";
+        }
+        if (!d.questionIds || d.questionIds.length === 0) {
+          return "Please select at least 1 question before scheduling the exam.";
+        }
       }
       return "";
     }
 
     window.saveBuiltExam = async (requestedStatus) => {
       if (busyLocks.has("saveBuiltExam")) return;
-      const finalStatus = requestedStatus || state.examDraft.status || "Published";
+      if ((state.user?.email || "").trim().toLowerCase() !== SUPER_ADMIN_EMAIL) {
+        return showToast("Only authorized Super Admin can create or schedule exams.", "danger");
+      }
+
+      const d = state.examDraft;
+      const clsNorm = normalizeClass1To12(d.className);
+      const finalStatus = requestedStatus === "Cancelled"
+        ? "Cancelled"
+        : (requestedStatus === "Draft" ? "Draft" : "Scheduled");
+
       const validationErr = validateExamScheduleAndBuilder(finalStatus);
       if (validationErr) {
         state.examBuilderError = validationErr;
@@ -2433,70 +2505,80 @@
       busyLocks.add("saveBuiltExam");
       state.examBuilderError = "";
       try {
-        const d = state.examDraft;
         const uniqueQIds = Array.from(new Set(d.questionIds || []));
-        const loaderTitle = finalStatus === "Scheduled" ? "Scheduling Exam" : "Saving Exam";
-        const loaderMsg = finalStatus === "Scheduled" ? "Scheduling Exam in Firestore..." : "Saving Exam to Firestore...";
+        const effectiveEndDate = d.endDate || d.startDate || "";
+        const effectiveStartMs = parseScheduleDateTimeMs(d.startDate, d.startTime);
+        const effectiveEndMs = parseScheduleDateTimeMs(effectiveEndDate, d.endTime);
+
+        const basePayload = {
+          title: d.title.trim(),
+          description: (d.description || "").trim(),
+          category: d.category || "Class Examination",
+          className: clsNorm,
+          subjectId: (d.subjectName || d.subjectId || d.title || "General").trim(),
+          subjectName: (d.subjectName || d.subjectId || d.title || "General").trim(),
+          chapterId: d.chapterId || "",
+          questionIds: uniqueQIds,
+          totalQuestions: uniqueQIds.length,
+          totalMarks: Number(d.totalMarks) || 0,
+          passingMarks: Number(d.passingMarks) || 0,
+          marksPerQuestion: Number(d.marksPerQuestion) || 1,
+          negativeMarking: Number(d.negativeMarking) || 0,
+          durationMinutes: Number(d.durationMinutes) || 30,
+          startDate: d.startDate || "",
+          startTime: d.startTime || "",
+          endDate: effectiveEndDate,
+          endTime: d.endTime || "",
+          scheduledStartAtMs: effectiveStartMs,
+          scheduledEndAtMs: effectiveEndMs,
+          instructions: (d.instructions || "").trim(),
+          status: finalStatus,
+          maxAttempts: Number(d.maxAttempts) || 1,
+          updatedAt: serverTimestamp()
+        };
 
         await runFirebaseOperation(async () => {
-          const examPayload = {
-            title: d.title.trim(),
-            description: (d.description || "").trim(),
-            category: d.category || "Examination",
-            className: (d.className || "All").trim(),
-            subjectId: (d.subjectName || d.subjectId || "General").trim(),
-            subjectName: (d.subjectName || d.subjectId || "General").trim(),
-            chapterId: d.chapterId || "",
-            questionIds: uniqueQIds,
-            totalQuestions: uniqueQIds.length,
-            totalMarks: Number(d.totalMarks) || 0,
-            passingMarks: Number(d.passingMarks) || 0,
-            marksPerQuestion: Number(d.marksPerQuestion) || 1,
-            negativeMarking: Number(d.negativeMarking) || 0,
-            durationMinutes: Number(d.durationMinutes) || 60,
-            startDate: d.startDate || "",
-            startTime: d.startTime || "",
-            endDate: d.endDate || "",
-            endTime: d.endTime || "",
-            instructions: (d.instructions || "").trim(),
-            status: finalStatus,
-            maxAttempts: Number(d.maxAttempts) || 1,
-            updatedAt: serverTimestamp()
-          };
+          let docId = state.editingExamId;
+          if (docId) {
+            await updateDoc(doc(db, "exams", docId), basePayload);
+            await logAdminAction(`RESCHEDULE_OR_UPDATE_EXAM_${finalStatus.toUpperCase()}`, "EXAMS", docId, "SUCCESS", {
+              className: clsNorm,
+              title: basePayload.title,
+              startDate: basePayload.startDate,
+              startTime: basePayload.startTime,
+              endDate: basePayload.endDate,
+              endTime: basePayload.endTime
+            });
+          } else {
+            const ref = await addDoc(collection(db, "exams"), {
+              ...basePayload,
+              createdAt: serverTimestamp()
+            });
+            docId = ref.id;
+            await logAdminAction(`SAVE_EXAM_${finalStatus.toUpperCase()}`, "EXAMS", docId, "SUCCESS", {
+              className: clsNorm,
+              title: basePayload.title,
+              questions: uniqueQIds.length
+            });
+          }
 
-          const ref = await addDoc(collection(db, "exams"), {
-            ...examPayload,
-            createdAt: serverTimestamp()
-          });
-
-          await logAdminAction(`SAVE_EXAM_${finalStatus.toUpperCase()}`, "EXAMS", ref.id, "SUCCESS", {
-            title: examPayload.title,
-            questions: uniqueQIds.length,
-            startDate: examPayload.startDate
-          });
-
+          state.editingExamId = null;
           state.examDraft.title = "";
           state.examDraft.questionIds = [];
           state.examDraft.totalMarks = 0;
 
-          await syncAllFirestoreCollections("Loading Exams...");
+          await syncAllFirestoreCollections("Refreshing Exam Schedules...");
           navigateTo("exams");
-          showToast(`Exam "${examPayload.title}" saved with status: ${finalStatus}.`, "success");
+          showToast(`${clsNorm} exam "${basePayload.title}" saved with status: ${finalStatus}.`, "success");
         }, {
-          title: loaderTitle,
-          message: loaderMsg,
-          onError: (_, mappedErr) => {
-            state.examBuilderError = mappedErr;
-          }
+          title: "Saving Exam Schedule",
+          message: "Persisting Class-Wise Exam & Schedule to Firestore..."
         });
       } finally {
         busyLocks.delete("saveBuiltExam");
       }
     };
 
-    // -------------------------------------------------------------------------
-    // MODULE 10..18: LIVE MONITORING, RESULTS, MATERIALS, NOTIFICATIONS, CERTS, REPORTS, ROLES, SECURITY, SETTINGS
-    // -------------------------------------------------------------------------
     function renderLiveMonitoringModule(vp) {
       const attempts = state.collections.exam_attempts;
       vp.innerHTML = `
@@ -3427,301 +3509,6 @@
       pdf.save(`Examora_Certificate_${safeStudent}_${safeCertId}.pdf`);
     }
 
-    function renderCertificatesModule(vp) {
-      const cb = state.certBuilder;
-      const certs = state.collections.certificates || [];
-      const students = state.collections.users.filter((u) => u.role === "STUDENT");
-      const activeTab = state.certTab || "manual";
-
-      const subTabs = [
-        { id: "manual", label: "1. Manual Certificate Generator" },
-        { id: "auto", label: "2. Automatic Certificate Eligibility" },
-        { id: "issued", label: `3. Certificate Management (${certs.length})` },
-        { id: "templates", label: "4. Certificate Templates" },
-        { id: "verify", label: "5. Certificate Verification" },
-        { id: "settings", label: "6. Certificate Settings" }
-      ];
-
-      vp.innerHTML = `
-        <div class="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h1 class="text-2xl font-extrabold">Certificate Management (Automatic &amp; Manual)</h1>
-            <p class="text-xs text-[#64748B]">Rule-based Automatic Certificates and Admin-issued Manual Certificates with duplicate protection, A4 Landscape PDF, and QR verification.</p>
-          </div>
-          <button type="button" onclick="syncAllFirestoreCollections('Fetching Certificates...').then(renderCurrentRoute)" class="px-4 py-2 rounded-xl border text-xs font-bold cursor-pointer">Sync Firestore</button>
-        </div>
-
-        <div class="flex flex-wrap gap-2">
-          ${subTabs.map((t) => `
-            <button type="button" onclick="state.certTab='${t.id}'; renderCurrentRoute()" class="px-3.5 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
-              activeTab === t.id
-                ? "bg-[#101B32] text-white dark:bg-[#2563EB] shadow"
-                : "bg-white dark:bg-[#101B32] border border-[#E2E8F0] dark:border-slate-800 text-[#64748B]"
-            }">${t.label}</button>
-          `).join("")}
-        </div>
-
-        ${activeTab === "manual" ? renderManualCertificateGeneratorTab(cb, students)
-          : activeTab === "auto" ? renderAutomaticCertificateRulesTab(students, certs)
-          : activeTab === "issued" ? renderCertIssuedTab(certs)
-          : activeTab === "templates" ? renderCertTemplatesTab()
-          : activeTab === "verify" ? renderCertVerifyTab()
-          : renderCertSettingsTab()
-        }
-      `;
-
-      if (activeTab === "manual") {
-        hydrateCertificateQrCodes([cb.certificateId]);
-      } else if (activeTab === "issued") {
-        hydrateCertificateQrCodes(certs.slice(0, 8).map((c) => c.certificateId || c.id));
-      }
-    }
-
-    function getStudentLatestPublishedResult(student) {
-      const uid = student.uid || student.id;
-      const stuId = String(student.studentId || "").trim().toLowerCase();
-      const email = String(student.email || "").trim().toLowerCase();
-      const matches = (state.collections.results || []).filter((r) => {
-        if (r.published !== true) return false;
-        return (r.studentUid && r.studentUid === uid)
-          || (stuId && String(r.studentId || "").trim().toLowerCase() === stuId)
-          || (email && String(r.studentEmail || r.email || "").trim().toLowerCase() === email);
-      });
-      if (!matches.length) return null;
-      return matches.sort((a, b) => Number(b.percentage || 0) - Number(a.percentage || 0))[0];
-    }
-
-    function evaluateAutomaticCertificateEligibility(student) {
-      const bestRes = getStudentLatestPublishedResult(student);
-      const pct = bestRes ? Number(bestRes.percentage || 0) : 0;
-      const minThreshold = Math.max(50, Number(state.collections.settings?.passingPercentage || 50));
-      const isGolden = pct >= 60 || Number(student.level || 1) >= 21 || String(student.rank || "").toLowerCase() === "gold";
-      const eligible = Boolean(bestRes) && (pct >= minThreshold || isGolden);
-      return {
-        eligible,
-        bestRes,
-        percentage: pct,
-        threshold: minThreshold,
-        tierLabel: pct >= 80 ? "Distinction / Excellence" : isGolden ? "Golden Level / Merit" : pct >= minThreshold ? "Qualified (≥50%)" : "Not Yet Eligible"
-      };
-    }
-
-    function renderManualCertificateGeneratorTab(cb, students) {
-      const selectedStudent = students.find((u) => (u.uid || u.id) === cb.selectedStudentUid) || null;
-      const latestResult = selectedStudent ? getStudentLatestPublishedResult(selectedStudent) : null;
-      const existingForStudent = selectedStudent
-        ? (state.collections.certificates || []).filter((c) => c.studentUid === (selectedStudent.uid || selectedStudent.id) && c.status !== "Revoked")
-        : [];
-
-      return `
-        <div class="grid grid-cols-1 xl:grid-cols-12 gap-6 text-xs">
-          <div class="xl:col-span-6 bg-white dark:bg-[#101B32] border border-[#E2E8F0] dark:border-slate-800 rounded-2xl p-6 shadow-sm space-y-4">
-            <div class="flex items-center justify-between border-b dark:border-slate-800 pb-3">
-              <div>
-                <h2 class="text-base font-extrabold">Manual Certificate Generator (Admin Only)</h2>
-                <p class="text-[#64748B]">Issue a certificate manually to any registered student regardless of automatic rule thresholds.</p>
-              </div>
-              <span class="px-2.5 py-1 rounded-full bg-amber-100 text-[#B45309] font-bold">MANUAL MODE</span>
-            </div>
-
-            <div class="p-3.5 rounded-xl bg-[#F4F7FC] dark:bg-slate-900 border border-[#E2E8F0] dark:border-slate-800 space-y-2">
-              <label class="font-bold">Search &amp; Select Registered Student *</label>
-              <div class="flex gap-2">
-                <input id="cb-search" type="text" value="${escapeHtml(cb.searchQuery)}" oninput="captureCertBuilderInputs()" placeholder="Search by Name, Roll No, or Student ID..." class="w-full px-3 py-2 rounded-xl border bg-white dark:bg-slate-950 dark:border-slate-700" />
-                <button type="button" onclick="lookupStudentByAccountId()" class="px-4 py-2 rounded-xl bg-[#2563EB] text-white font-bold shrink-0 cursor-pointer">Find</button>
-              </div>
-              <select id="cb-stu-select" onchange="selectStudentFromDropdown(this.value)" class="w-full px-3 py-2 rounded-xl border bg-white dark:bg-slate-950 dark:border-slate-700 mt-1">
-                <option value="">-- Select Student --</option>
-                ${students.map((s) => {
-                  const sid = s.uid || s.id;
-                  const labelId = s.studentId || s.id;
-                  return `<option value="${escapeHtml(sid)}" ${cb.selectedStudentUid === sid ? "selected" : ""}>${escapeHtml(s.name || s.email)} | Roll: ${escapeHtml(s.rollNumber || "-")} | Class: ${escapeHtml(s.className || "-")} (${escapeHtml(labelId)})</option>`;
-                }).join("")}
-              </select>
-            </div>
-
-            ${selectedStudent ? `
-              <div class="p-3.5 rounded-xl bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800 space-y-1">
-                <div class="font-bold text-[#101B32] dark:text-white">Selected Student Details:</div>
-                <div><strong>Name:</strong> ${escapeHtml(selectedStudent.name || "-")} • <strong>Roll No:</strong> ${escapeHtml(selectedStudent.rollNumber || "-")} • <strong>Class:</strong> ${escapeHtml(selectedStudent.className || "-")}</div>
-                <div><strong>Latest Published Exam &amp; Result:</strong> ${latestResult ? `${escapeHtml(latestResult.examName)} — ${latestResult.obtainedMarks}/${latestResult.totalMarks} (${latestResult.percentage}%)` : "No published exam result yet (Manual Override Allowed)"}</div>
-              </div>
-            ` : ""}
-
-            ${existingForStudent.length ? `
-              <div class="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 text-[#B45309] font-semibold">
-                Warning: This student already has ${existingForStudent.length} valid certificate(s) (${escapeHtml(existingForStudent.map((x) => x.certificateId).join(", "))}). Issuing will ask for confirmation first.
-              </div>
-            ` : ""}
-
-            ${cb.notFoundMessage ? `<div class="p-3 rounded-xl bg-red-50 text-[#DC4545] font-bold">${escapeHtml(cb.notFoundMessage)}</div>` : ""}
-            ${cb.formError ? `<div class="p-3 rounded-xl bg-red-50 text-[#DC4545] font-bold">${escapeHtml(cb.formError)}</div>` : ""}
-
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div><label class="font-bold">Student Full Name *</label><input id="cb-stu-name" type="text" value="${escapeHtml(cb.studentName)}" oninput="captureCertBuilderInputs()" class="w-full mt-1 px-3 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700" /></div>
-              <div><label class="font-bold">Student Account ID / UID *</label><input id="cb-stu-uid" type="text" value="${escapeHtml(cb.selectedStudentUid)}" oninput="captureCertBuilderInputs()" class="w-full mt-1 px-3 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700 font-mono" /></div>
-            </div>
-
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label class="font-bold">Certificate Type *</label>
-                <select id="cb-type" onchange="captureCertBuilderInputs()" class="w-full mt-1 px-3 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700">
-                  <option ${cb.certificateType === "Certificate of Achievement" ? "selected" : ""}>Certificate of Achievement</option>
-                  <option ${cb.certificateType === "Course Completion" ? "selected" : ""}>Course Completion</option>
-                  <option ${cb.certificateType === "Examination Merit" ? "selected" : ""}>Examination Merit</option>
-                  <option ${cb.certificateType === "Academic Excellence" ? "selected" : ""}>Academic Excellence</option>
-                  <option ${cb.certificateType === "Special Recognition" ? "selected" : ""}>Special Recognition</option>
-                </select>
-              </div>
-              <div><label class="font-bold">Course / Exam Name *</label><input id="cb-course" type="text" value="${escapeHtml(cb.courseOrExam)}" oninput="captureCertBuilderInputs()" placeholder="e.g., Annual Science Exam" class="w-full mt-1 px-3 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700" /></div>
-            </div>
-
-            <div>
-              <label class="font-bold">Achievement Description *</label>
-              <textarea id="cb-desc" rows="2" oninput="captureCertBuilderInputs()" class="w-full mt-1 px-3 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700">${escapeHtml(cb.description)}</textarea>
-            </div>
-
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div><label class="font-bold">Issue Date *</label><input id="cb-date" type="date" value="${escapeHtml(cb.issueDate)}" oninput="captureCertBuilderInputs()" class="w-full mt-1 px-3 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700" /></div>
-              <div>
-                <label class="font-bold">Unique Certificate ID *</label>
-                <div class="flex gap-1.5 mt-1">
-                  <input id="cb-cert-id" type="text" value="${escapeHtml(cb.certificateId)}" oninput="captureCertBuilderInputs()" class="w-full px-3 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700 font-mono" />
-                  <button type="button" onclick="regenerateCertificateId()" class="px-3 py-2 rounded-xl border font-bold shrink-0 cursor-pointer">New ID</button>
-                </div>
-              </div>
-            </div>
-
-            <div>
-              <label class="font-bold">Optional Reason / Admin Note</label>
-              <input id="cb-remarks" type="text" value="${escapeHtml(cb.remarks || "")}" oninput="captureCertBuilderInputs()" placeholder="e.g., Special merit award approved by Principal" class="w-full mt-1 px-3 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700" />
-            </div>
-
-            <div class="flex flex-wrap gap-2.5 pt-2">
-              <button type="button" onclick="openCertificatePreviewModal()" class="px-4 py-2.5 rounded-xl border border-[#2563EB] text-[#2563EB] font-bold cursor-pointer">Preview Certificate</button>
-              <button id="approve-cert-btn" type="button" onclick="approveAndIssueCertificate('Manual')" class="px-5 py-2.5 rounded-xl bg-[#16A36A] text-white font-extrabold cursor-pointer">Generate &amp; Save Manual Certificate</button>
-            </div>
-          </div>
-
-          <div class="xl:col-span-6 bg-white dark:bg-[#101B32] border border-[#E2E8F0] dark:border-slate-800 rounded-2xl p-6 shadow-sm space-y-4">
-            <div class="flex items-center justify-between">
-              <span class="font-bold text-sm">Live Certificate Preview (A4 Landscape)</span>
-              <div class="flex gap-1.5">
-                <button type="button" onclick="state.certPreviewViewport='desktop'; renderCurrentRoute()" class="px-3 py-1 rounded-lg border font-bold cursor-pointer ${state.certPreviewViewport === 'desktop' ? 'bg-[#2563EB] text-white' : ''}">Desktop</button>
-                <button type="button" onclick="state.certPreviewViewport='mobile'; renderCurrentRoute()" class="px-3 py-1 rounded-lg border font-bold cursor-pointer ${state.certPreviewViewport === 'mobile' ? 'bg-[#2563EB] text-white' : ''}">Mobile</button>
-              </div>
-            </div>
-            <div class="${state.certPreviewViewport === 'mobile' ? 'max-w-sm mx-auto' : 'w-full'}">
-              ${renderCertificateDocumentPreviewHtml({
-                ...cb,
-                achievementTitle: cb.courseOrExam,
-                signatoryName: state.certSignatoryName
-              }, state.certPreviewViewport === 'mobile')}
-            </div>
-            <div class="flex flex-wrap gap-2.5 pt-2">
-              <button type="button" onclick="downloadCurrentDraftCertificatePdf()" class="px-4 py-2.5 rounded-xl bg-[#101B32] text-white font-bold cursor-pointer">Download PDF (A4 Landscape)</button>
-              <button type="button" onclick="window.print()" class="px-4 py-2.5 rounded-xl border font-bold cursor-pointer">Print</button>
-            </div>
-          </div>
-        </div>
-      `;
-    }
-
-    function renderAutomaticCertificateRulesTab(students, certs) {
-      return `
-        <div class="bg-white dark:bg-[#101B32] border border-[#E2E8F0] dark:border-slate-800 rounded-2xl p-6 shadow-sm space-y-4 text-xs">
-          <div class="flex flex-wrap items-center justify-between gap-2 border-b dark:border-slate-800 pb-3">
-            <div>
-              <h2 class="text-base font-extrabold">Automatic Certificate Eligibility (Rule-Based)</h2>
-              <p class="text-[#64748B]">Preserved Eligibility Rules: Published Exam Result ≥ ${Math.max(50, Number(state.collections.settings?.passingPercentage || 50))}% or Golden Level/Grade (≥60%).</p>
-            </div>
-          </div>
-
-          <div class="overflow-x-auto">
-            <table class="w-full text-left">
-              <thead>
-                <tr class="border-b dark:border-slate-800 text-[#64748B] uppercase">
-                  <th class="py-3 px-3">Student / Roll</th>
-                  <th class="py-3 px-3">Class</th>
-                  <th class="py-3 px-3">Best Published Result</th>
-                  <th class="py-3 px-3">Rule Status</th>
-                  <th class="py-3 px-3 text-right">Automatic Issue</th>
-                </tr>
-              </thead>
-              <tbody class="divide-y dark:divide-slate-800">
-                ${students.length ? students.map((stu) => {
-                  const uid = stu.uid || stu.id;
-                  const ev = evaluateAutomaticCertificateEligibility(stu);
-                  const alreadyAuto = certs.some((c) => c.studentUid === uid && c.generationType === "Automatic" && c.status !== "Revoked");
-                  return `
-                    <tr>
-                      <td class="py-3 px-3"><div class="font-bold">${escapeHtml(stu.name || "-")}</div><div class="text-[#64748B]">Roll: ${escapeHtml(stu.rollNumber || "-")}</div></td>
-                      <td class="py-3 px-3">${escapeHtml(stu.className || "-")}</td>
-                      <td class="py-3 px-3">${ev.bestRes ? `${escapeHtml(ev.bestRes.examName)} (${ev.percentage}%)` : "No published result"}</td>
-                      <td class="py-3 px-3">${ev.eligible ? statusBadge("Valid") : statusBadge("Pending")} <span class="ml-1 text-[#64748B]">${escapeHtml(ev.tierLabel)}</span></td>
-                      <td class="py-3 px-3 text-right">
-                        ${ev.eligible
-                          ? `<button type="button" onclick="issueAutomaticCertificateForStudent('${uid}')" class="px-3 py-1.5 rounded-lg bg-[#16A36A] text-white font-bold cursor-pointer">${alreadyAuto ? "Re-Issue Automatic" : "Generate Automatic"}</button>`
-                          : `<span class="text-[#64748B]">Requires ≥${ev.threshold}% Published Result</span>`
-                        }
-                      </td>
-                    </tr>
-                  `;
-                }).join("") : `<tr><td colspan="5" class="py-8 text-center text-[#64748B]">No students found.</td></tr>`}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      `;
-    }
-
-    window.issueAutomaticCertificateForStudent = async (uid) => {
-      const stu = state.collections.users.find((u) => (u.uid || u.id) === uid);
-      if (!stu) return;
-      const ev = evaluateAutomaticCertificateEligibility(stu);
-      if (!ev.eligible) {
-        return showToast(`Student does not meet Automatic Certificate eligibility (requires ≥${ev.threshold}% published result).`, "danger");
-      }
-
-      const existing = (state.collections.certificates || []).filter((c) => c.studentUid === uid && c.status !== "Revoked");
-      if (existing.length && !confirm(`This student already has ${existing.length} valid certificate(s). Generate another Automatic Certificate?`)) {
-        return;
-      }
-
-      await runFirebaseOperation(async () => {
-        const cleanId = generateUniqueCertId();
-        const certRecord = {
-          certificateId: cleanId,
-          certificateTitle: "Certificate of Achievement",
-          certificateType: ev.tierLabel,
-          generationType: "Automatic",
-          achievementTitle: ev.bestRes?.examName || "Examination Achievement",
-          courseOrExam: ev.bestRes?.examName || "Examination Achievement",
-          examName: ev.bestRes?.examName || "Examination Achievement",
-          description: `Awarded for achieving ${ev.percentage}% in ${ev.bestRes?.examName || "the examination"} under EXAMORA automatic eligibility standards.`,
-          issueDate: new Date().toISOString().split("T")[0],
-          studentUid: uid,
-          studentAccountId: uid,
-          studentId: stu.studentId || uid,
-          studentName: stu.name || stu.fullName || "Student",
-          rollNumber: stu.rollNumber || "-",
-          className: stu.className || "-",
-          signatoryName: state.certSignatoryName,
-          verificationUrl: buildCertificateVerificationUrl(cleanId),
-          status: "Valid",
-          issuedBy: state.user?.email || SUPER_ADMIN_EMAIL,
-          createdAt: serverTimestamp()
-        };
-
-        const ref = await addDoc(collection(db, "certificates"), certRecord);
-        await logAdminAction("ISSUE_AUTOMATIC_CERTIFICATE", "CERTIFICATES", ref.id, "SUCCESS", { certificateId: cleanId, studentUid: uid });
-        await syncAllFirestoreCollections("Loading Certificates...");
-        state.certTab = "issued";
-        renderCurrentRoute();
-        showToast(`Automatic Certificate ${cleanId} generated for ${certRecord.studentName}.`, "success");
-      }, { title: "Automatic Certificate", message: "Saving Automatic Certificate to Firestore..." });
-    };
-
     function renderCertificateDocumentPreviewHtml(certObj, compact = false) {
       const certId = certObj.certificateId || generateUniqueCertId();
       const verifyUrl = buildCertificateVerificationUrl(certId);
@@ -4153,13 +3940,6 @@
       renderCurrentRoute();
     };
 
-    window.downloadPreviewCertificatePdf = async () => {
-      if (!state.lastPreviewCert) return;
-      await runFirebaseOperation(async () => {
-        await exportCertificateAsA4LandscapePdf(state.lastPreviewCert);
-      }, { title: "Generating A4 PDF", message: "Rendering A4 Landscape Certificate PDF..." });
-    };
-
     window.openCertificatePreviewModal = async () => {
       const err = validateCertificateDraft();
       if (err) {
@@ -4180,12 +3960,11 @@
         signatoryName: state.certSignatoryName,
         status: "Valid"
       };
-      state.lastPreviewCert = previewObj;
       openModal(
         "Certificate Preview (A4 Landscape)",
         renderCertificateDocumentPreviewHtml(previewObj, false),
         `<button type="button" onclick="closeModal()" class="px-4 py-2 rounded-lg border text-xs font-bold cursor-pointer">Cancel / Edit</button>
-         <button type="button" onclick="downloadPreviewCertificatePdf()" class="px-4 py-2 rounded-lg bg-[#2563EB] text-white text-xs font-bold cursor-pointer">Download PDF</button>
+         <button type="button" onclick="exportCertificateAsA4LandscapePdf({ certificateId: '${escapeHtml(previewObj.certificateId)}', studentUid: '${escapeHtml(previewObj.studentUid)}', studentName: '${escapeHtml(previewObj.studentName)}', certificateType: '${escapeHtml(previewObj.certificateType)}', achievementTitle: '${escapeHtml(previewObj.achievementTitle)}', courseOrExam: '${escapeHtml(previewObj.courseOrExam)}', description: '${escapeHtml(previewObj.description)}', issueDate: '${escapeHtml(previewObj.issueDate)}', signatoryName: '${escapeHtml(previewObj.signatoryName)}', status: 'Valid' })" class="px-4 py-2 rounded-lg bg-[#2563EB] text-white text-xs font-bold cursor-pointer">Download PDF</button>
          <button type="button" onclick="closeModal(); approveAndIssueCertificate()" class="px-5 py-2 rounded-lg bg-[#16A36A] text-white text-xs font-extrabold cursor-pointer">Issue Certificate</button>`
       );
       hydrateCertificateQrCodes([previewObj.certificateId]);
@@ -4260,7 +4039,7 @@
             certificateTitle: "Certificate of Achievement",
             certificateType: "Certificate of Achievement",
             courseOrExam: "",
-            description: "Awarded based on student academic performance and examination achievement.",
+            description: "Awarded for dedicated effort, academic commitment, and successful completion.",
             issueDate: new Date().toISOString().split("T")[0],
             certificateId: generateUniqueCertId(),
             remarks: "",
@@ -4377,695 +4156,6 @@
         showToast("Level configuration saved.", "success");
       }, { title: "Saving Levels", message: "Saving Level Settings to Firestore..." });
     };
-
-    // =========================================================================
-    // AI QUESTION & JSON MANAGER (GENERATOR, IMPORTER, BULK BATCH, BANK, HISTORY)
-    // =========================================================================
-    const qJsonState = {
-      subTab: "generator",
-      genForm: {
-        subject: "",
-        topic: "",
-        className: "",
-        language: "English",
-        count: 5,
-        difficulty: "Medium",
-        questionType: "MCQ",
-        optionCount: 4,
-        correctAnswers: "1",
-        marks: 4,
-        generatedJsonText: ""
-      },
-      importFileName: "",
-      importRawText: "",
-      importPreviewRows: [],
-      importValidItems: [],
-      importInvalidCount: 0,
-      importErrorMsg: "",
-      bankFilters: {
-        search: "",
-        subject: "",
-        topic: "",
-        className: "",
-        difficulty: ""
-      }
-    };
-
-    function renderAIQuestionJsonManagerModule(vp) {
-      const tab = qJsonState.subTab || "generator";
-      const tabs = [
-        { id: "generator", label: "1. AI Question Generator" },
-        { id: "importer", label: "2. JSON File Importer & Bulk Upload" },
-        { id: "bank", label: `3. Question Bank (${state.collections.questions.length})` },
-        { id: "history", label: `4. Import History (${state.collections.import_history.length})` }
-      ];
-
-      vp.innerHTML = `
-        <div class="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h1 class="text-2xl font-extrabold">AI Question &amp; JSON Manager</h1>
-            <p class="text-xs text-[#64748B]">Generate structured MCQ JSON, validate &amp; bulk-import to Firestore, search/edit/export Question Bank, and track imports.</p>
-          </div>
-          <button type="button" onclick="syncAllFirestoreCollections('Syncing Questions & Imports...').then(renderCurrentRoute)" class="px-4 py-2 rounded-xl border text-xs font-bold cursor-pointer">Sync Firestore</button>
-        </div>
-
-        <div class="flex flex-wrap gap-2">
-          ${tabs.map((t) => `
-            <button type="button" onclick="qJsonState.subTab='${t.id}'; renderCurrentRoute()" class="px-3.5 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
-              tab === t.id
-                ? "bg-[#2563EB] text-white shadow"
-                : "bg-white dark:bg-[#101B32] border border-[#E2E8F0] dark:border-slate-800 text-[#64748B]"
-            }">${t.label}</button>
-          `).join("")}
-        </div>
-
-        ${tab === "generator" ? renderAiGeneratorSubTab()
-          : tab === "importer" ? renderJsonImporterSubTab()
-          : tab === "bank" ? renderJsonQuestionBankSubTab()
-          : renderImportHistorySubTab()
-        }
-      `;
-    }
-
-    function captureAiGeneratorInputs() {
-      const g = qJsonState.genForm;
-      const el = (id) => document.getElementById(id);
-      if (el("aij-sub")) g.subject = el("aij-sub").value;
-      if (el("aij-topic")) g.topic = el("aij-topic").value;
-      if (el("aij-class")) g.className = el("aij-class").value;
-      if (el("aij-lang")) g.language = el("aij-lang").value;
-      if (el("aij-count")) g.count = Math.max(1, Math.min(300, Number(el("aij-count").value) || 5));
-      if (el("aij-diff")) g.difficulty = el("aij-diff").value;
-      if (el("aij-type")) g.questionType = el("aij-type").value;
-      if (el("aij-opts")) g.optionCount = 4;
-      if (el("aij-ans")) g.correctAnswers = el("aij-ans").value;
-      if (el("aij-marks")) g.marks = Number(el("aij-marks").value) || 1;
-      if (el("aij-json-out")) g.generatedJsonText = el("aij-json-out").value;
-    }
-
-    function renderAiGeneratorSubTab() {
-      const g = qJsonState.genForm;
-      return `
-        <div class="bg-white dark:bg-[#101B32] border border-[#E2E8F0] dark:border-slate-800 rounded-2xl p-6 shadow-sm space-y-5 text-xs">
-          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
-            <div><label class="font-bold">Subject *</label><input id="aij-sub" value="${escapeHtml(g.subject)}" oninput="captureAiGeneratorInputs()" placeholder="e.g., Science" class="w-full mt-1 px-3 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700" /></div>
-            <div><label class="font-bold">Topic *</label><input id="aij-topic" value="${escapeHtml(g.topic)}" oninput="captureAiGeneratorInputs()" placeholder="e.g., Cell Structure" class="w-full mt-1 px-3 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700" /></div>
-            <div><label class="font-bold">Class *</label><input id="aij-class" value="${escapeHtml(g.className)}" oninput="captureAiGeneratorInputs()" placeholder="e.g., Class 10" class="w-full mt-1 px-3 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700" /></div>
-            <div>
-              <label class="font-bold">Language</label>
-              <select id="aij-lang" onchange="captureAiGeneratorInputs()" class="w-full mt-1 px-3 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700">
-                <option ${g.language === "English" ? "selected" : ""}>English</option>
-                <option ${g.language === "Hindi" ? "selected" : ""}>Hindi</option>
-              </select>
-            </div>
-            <div><label class="font-bold">Number of Questions</label><input id="aij-count" type="number" min="1" max="300" value="${g.count}" oninput="captureAiGeneratorInputs()" class="w-full mt-1 px-3 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700" /></div>
-          </div>
-
-          <div class="grid grid-cols-1 sm:grid-cols-4 gap-4">
-            <div>
-              <label class="font-bold">Difficulty</label>
-              <select id="aij-diff" onchange="captureAiGeneratorInputs()" class="w-full mt-1 px-3 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700">
-                <option ${g.difficulty === "Easy" ? "selected" : ""}>Easy</option>
-                <option ${g.difficulty === "Medium" ? "selected" : ""}>Medium</option>
-                <option ${g.difficulty === "Hard" ? "selected" : ""}>Hard</option>
-              </select>
-            </div>
-            <div>
-              <label class="font-bold">Question Type</label>
-              <select id="aij-type" onchange="captureAiGeneratorInputs()" class="w-full mt-1 px-3 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700">
-                <option value="MCQ" ${g.questionType === "MCQ" ? "selected" : ""}>MCQ</option>
-              </select>
-            </div>
-            <div>
-              <label class="font-bold">Number of Options</label>
-              <input id="aij-opts" type="number" readonly value="4" class="w-full mt-1 px-3 py-2 rounded-xl border bg-slate-100 dark:bg-slate-800 dark:border-slate-700" />
-            </div>
-            <div>
-              <label class="font-bold">Correct Answer Index (1-4)</label>
-              <input id="aij-ans" value="${escapeHtml(g.correctAnswers)}" oninput="captureAiGeneratorInputs()" placeholder="e.g., 1 or 1,2" class="w-full mt-1 px-3 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700" />
-            </div>
-          </div>
-
-          <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 items-end">
-            <div><label class="font-bold">Marks per Question</label><input id="aij-marks" type="number" min="0.5" step="0.5" value="${g.marks}" oninput="captureAiGeneratorInputs()" class="w-full mt-1 px-3 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700" /></div>
-            <div class="sm:col-span-2 flex flex-wrap gap-2.5">
-              <button type="button" onclick="buildStructuredQuestionJsonTemplate()" class="px-5 py-2.5 rounded-xl bg-[#2563EB] text-white font-bold cursor-pointer">Generate JSON Template (Free)</button>
-              <button type="button" onclick="downloadGeneratedJsonFile()" class="px-4 py-2.5 rounded-xl bg-[#16A36A] text-white font-bold cursor-pointer">Download JSON</button>
-              <button type="button" onclick="loadGeneratedJsonIntoImporter()" class="px-4 py-2.5 rounded-xl bg-[#101B32] text-white font-bold cursor-pointer">Send to Importer</button>
-            </div>
-          </div>
-
-          <div>
-            <label class="font-bold">Structured JSON Output (Editable — Paste External AI JSON or Use Template)</label>
-            <textarea id="aij-json-out" rows="10" oninput="captureAiGeneratorInputs()" placeholder='[{"questionText":"...","options":["A","B","C","D"],"correctIndex":0,"marks":4,"subjectName":"...","topicName":"...","className":"...","difficulty":"Medium","language":"English"}]' class="w-full mt-1 p-3.5 rounded-xl border font-mono bg-[#F4F7FC] dark:bg-slate-950 dark:border-slate-700">${escapeHtml(g.generatedJsonText)}</textarea>
-          </div>
-        </div>
-      `;
-    }
-
-    window.buildStructuredQuestionJsonTemplate = () => {
-      captureAiGeneratorInputs();
-      const g = qJsonState.genForm;
-      const sub = (g.subject || "General").trim();
-      const top = (g.topic || "Core Concepts").trim();
-      const cls = (g.className || "General").trim();
-      const isHindi = g.language === "Hindi";
-      const ansParts = String(g.correctAnswers || "1").split(",").map((x) => Math.max(0, Math.min(3, (Number(x.trim()) || 1) - 1)));
-
-      const out = [];
-      for (let i = 0; i < g.count; i++) {
-        const cIdx = ansParts[i % ansParts.length] ?? 0;
-        const opts = isHindi
-          ? [`विकल्प A (${top} - ${i + 1})`, `विकल्प B (${top} - ${i + 1})`, `विकल्प C (${top} - ${i + 1})`, `विकल्प D (${top} - ${i + 1})`]
-          : [`Option A (${top} #${i + 1})`, `Option B (${top} #${i + 1})`, `Option C (${top} #${i + 1})`, `Option D (${top} #${i + 1})`];
-        out.push({
-          title: `${top} Q${i + 1}`,
-          questionText: isHindi
-            ? `${sub} (${top}) प्रश्न #${i + 1}: सही विकल्प चुनें।`
-            : `${sub} (${top}) Question #${i + 1}: Select the correct option.`,
-          questionType: "MCQ",
-          language: g.language,
-          difficulty: g.difficulty,
-          className: cls,
-          subjectName: sub,
-          chapterName: top,
-          topicName: top,
-          options: opts,
-          correctIndex: cIdx,
-          correctAnswer: opts[cIdx],
-          marks: Number(g.marks) || 4,
-          negativeMarks: 0,
-          status: "Draft"
-        });
-      }
-      qJsonState.genForm.generatedJsonText = JSON.stringify(out, null, 2);
-      renderCurrentRoute();
-      showToast(`Generated ${out.length} structured MCQ JSON items.`, "success");
-    };
-
-    window.downloadGeneratedJsonFile = () => {
-      captureAiGeneratorInputs();
-      const txt = (qJsonState.genForm.generatedJsonText || "").trim();
-      if (!txt) return showToast("Generate or paste JSON first.", "warning");
-      const blob = new Blob([txt], { type: "application/json;charset=utf-8;" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `examora_questions_${Date.now()}.json`;
-      a.click();
-    };
-
-    window.loadGeneratedJsonIntoImporter = () => {
-      captureAiGeneratorInputs();
-      const txt = (qJsonState.genForm.generatedJsonText || "").trim();
-      if (!txt) return showToast("No JSON content to send.", "warning");
-      qJsonState.importFileName = "generated_questions.json";
-      qJsonState.importRawText = txt;
-      qJsonState.subTab = "importer";
-      parseAndValidateQuestionsJson(txt);
-      renderCurrentRoute();
-    };
-
-    function renderJsonImporterSubTab() {
-      const validCount = qJsonState.importValidItems.length;
-      const invalidCount = qJsonState.importInvalidOnlyCount || 0;
-      const duplicateCount = qJsonState.importDuplicateCount || 0;
-      const totalRejected = qJsonState.importInvalidCount;
-      const totalFound = validCount + totalRejected;
-
-      return `
-        <div class="bg-white dark:bg-[#101B32] border border-[#E2E8F0] dark:border-slate-800 rounded-2xl p-6 shadow-sm space-y-5 text-xs">
-          <div class="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <label class="font-bold text-sm">Upload .json Question File</label>
-              <p class="text-[#64748B]">Supports answer text (e.g., "New Delhi"), option labels ("A"–"D"), and 0-based or 1-based answer indexes with strict validation.</p>
-            </div>
-            <input type="file" accept=".json,application/json" onchange="handleJsonFileUpload(this)" class="px-3 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700" />
-          </div>
-
-          ${qJsonState.importErrorMsg ? `
-            <div class="p-3.5 rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800 text-[#DC4545] font-bold">
-              ${escapeHtml(qJsonState.importErrorMsg)}
-            </div>
-          ` : ""}
-
-          <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
-            <div class="p-3.5 rounded-xl bg-[#F4F7FC] dark:bg-slate-900"><div class="text-[#64748B]">Total Questions</div><div class="text-xl font-extrabold mt-0.5">${totalFound}</div></div>
-            <div class="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 text-[#16A36A]"><div class="font-semibold">Valid Questions</div><div class="text-xl font-extrabold mt-0.5">${validCount}</div></div>
-            <div class="p-3.5 rounded-xl bg-red-50 dark:bg-red-950/30 text-[#DC4545]"><div class="font-semibold">Invalid Questions</div><div class="text-xl font-extrabold mt-0.5">${invalidCount}</div></div>
-            <div class="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/30 text-[#B45309]"><div class="font-semibold">Duplicate Questions</div><div class="text-xl font-extrabold mt-0.5">${duplicateCount}</div></div>
-          </div>
-
-          ${qJsonState.importPreviewRows.length ? `
-            <div class="overflow-x-auto max-h-80 border rounded-xl dark:border-slate-800">
-              <table class="w-full text-left">
-                <thead class="bg-[#F4F7FC] dark:bg-slate-900 text-[#64748B] uppercase">
-                  <tr>
-                    <th class="p-2.5">#</th>
-                    <th class="p-2.5">Question</th>
-                    <th class="p-2.5">Options (0–3)</th>
-                    <th class="p-2.5">Resolved Answer</th>
-                    <th class="p-2.5">Validation Status &amp; Reason</th>
-                  </tr>
-                </thead>
-                <tbody class="divide-y dark:divide-slate-800">
-                  ${qJsonState.importPreviewRows.map((row, idx) => `
-                    <tr>
-                      <td class="p-2.5">${idx + 1}</td>
-                      <td class="p-2.5 font-semibold max-w-xs truncate">${escapeHtml(row.questionText || "-")}</td>
-                      <td class="p-2.5 text-[11px] text-[#64748B] max-w-xs truncate">${escapeHtml((row.options || []).map((o, i) => `${String.fromCharCode(65 + i)}: ${o}`).join(" | "))}</td>
-                      <td class="p-2.5 font-bold text-[#2563EB]">${row._valid ? `${String.fromCharCode(65 + row.correctIndex)} (${escapeHtml(row.correctAnswer)})` : "-"}</td>
-                      <td class="p-2.5">${statusBadge(row._valid ? "Valid" : "DENIED")} <span class="text-[11px] text-[#DC4545] font-semibold ml-1">${escapeHtml(row._reason || "OK")}</span></td>
-                    </tr>
-                  `).join("")}
-                </tbody>
-              </table>
-            </div>
-          ` : ""}
-
-          <div class="flex flex-wrap gap-3 pt-2">
-            <button type="button" onclick="cancelJsonImportDraft()" class="px-4 py-2.5 rounded-xl border font-bold cursor-pointer">Cancel Import</button>
-            <button id="confirm-bulk-json-btn" type="button" ${!validCount || totalRejected > 0 ? "disabled" : ""} onclick="confirmBulkQuestionsImport()" class="px-6 py-2.5 rounded-xl bg-[#16A36A] disabled:opacity-40 text-white font-extrabold shadow cursor-pointer">
-              Confirm Batch Import (${validCount} Questions)
-            </button>
-          </div>
-          ${totalRejected > 0 ? `<div class="text-[11px] text-[#DC4545] font-semibold">Import is blocked until all invalid or duplicate rows shown above are fixed (no partial invalid imports allowed).</div>` : ""}
-        </div>
-      `;
-    }
-
-    window.handleJsonFileUpload = (input) => {
-      const file = input.files?.[0];
-      if (!file) return;
-      qJsonState.importFileName = file.name;
-      const reader = new FileReader();
-      reader.onload = () => {
-        qJsonState.importRawText = String(reader.result || "");
-        parseAndValidateQuestionsJson(qJsonState.importRawText);
-        renderCurrentRoute();
-      };
-      reader.readAsText(file);
-    };
-
-    function resolveAnswerIndexForMcq(item, opts) {
-      if (!Array.isArray(opts) || opts.length !== 4 || opts.some((o) => !String(o).trim())) {
-        return { valid: false, index: -1, reason: "Question must have exactly 4 non-empty options" };
-      }
-
-      const normOpts = opts.map((o) => String(o).trim().toLowerCase());
-      const rawIdxField = item?.correctIndex ?? item?.answerIndex ?? item?.correctOptionIndex;
-      const rawAnsField = item?.correctAnswer ?? item?.answer ?? item?.correctOption;
-
-      if (rawIdxField !== undefined && rawIdxField !== null && String(rawIdxField).trim() !== "") {
-        const num = Number(rawIdxField);
-        if (!Number.isInteger(num)) {
-          return { valid: false, index: -1, reason: `Non-integer answer index "${rawIdxField}"` };
-        }
-        if (num >= 0 && num <= 3) return { valid: true, index: num, reason: "" };
-        if (num === 4) return { valid: true, index: 3, reason: "" };
-        return { valid: false, index: -1, reason: `Answer index ${num} is out of valid range (0–3 or 1–4)` };
-      }
-
-      if (rawAnsField !== undefined && rawAnsField !== null && String(rawAnsField).trim() !== "") {
-        const rawStr = String(rawAnsField).trim();
-        const lowerStr = rawStr.toLowerCase();
-
-        const textMatches = [];
-        normOpts.forEach((optText, i) => {
-          if (optText === lowerStr) textMatches.push(i);
-        });
-        if (textMatches.length === 1) return { valid: true, index: textMatches[0], reason: "" };
-        if (textMatches.length > 1) return { valid: false, index: -1, reason: `Ambiguous answer "${rawStr}" matches multiple options` };
-
-        const labelMatch = lowerStr.match(/^(?:option\s*)?([a-d])$/);
-        if (labelMatch) {
-          return { valid: true, index: labelMatch[1].charCodeAt(0) - 97, reason: "" };
-        }
-
-        if (/^\d+$/.test(rawStr)) {
-          const n = Number(rawStr);
-          if (n >= 0 && n <= 3) return { valid: true, index: n, reason: "" };
-          if (n === 4) return { valid: true, index: 3, reason: "" };
-          return { valid: false, index: -1, reason: `Numeric answer "${rawStr}" is out of range (0–3 or 1–4)` };
-        }
-
-        return { valid: false, index: -1, reason: `Answer "${rawStr}" does not match any of the 4 options` };
-      }
-
-      return { valid: false, index: -1, reason: "Missing correctAnswer or correctIndex" };
-    }
-
-    function parseAndValidateQuestionsJson(rawText) {
-      qJsonState.importErrorMsg = "";
-      qJsonState.importPreviewRows = [];
-      qJsonState.importValidItems = [];
-      qJsonState.importInvalidCount = 0;
-      qJsonState.importInvalidOnlyCount = 0;
-      qJsonState.importDuplicateCount = 0;
-
-      let parsed;
-      try {
-        parsed = JSON.parse(rawText);
-      } catch (e) {
-        qJsonState.importErrorMsg = "Invalid JSON syntax: " + e.message;
-        return;
-      }
-
-      const arr = Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.questions) ? parsed.questions : null);
-      if (!arr || !arr.length) {
-        qJsonState.importErrorMsg = "JSON root must be a non-empty Array of question objects (or { questions: [...] }).";
-        return;
-      }
-
-      const explicitNumericIndexes = arr
-        .map((it) => it?.correctIndex ?? it?.answerIndex ?? it?.correctOptionIndex)
-        .filter((v) => v !== undefined && v !== null && String(v).trim() !== "" && Number.isInteger(Number(v)))
-        .map((v) => Number(v));
-      const batchIsOneBased = explicitNumericIndexes.length > 0
-        && !explicitNumericIndexes.includes(0)
-        && explicitNumericIndexes.includes(4)
-        && explicitNumericIndexes.every((n) => n >= 1 && n <= 4);
-
-      const existingTexts = new Set(
-        (state.collections.questions || []).map((q) => String(q.questionText || "").trim().toLowerCase())
-      );
-      const batchSeenTexts = new Set();
-
-      const rows = [];
-      const valid = [];
-      let invalidOnly = 0;
-      let duplicateOnly = 0;
-
-      arr.forEach((item) => {
-        const qText = String(item?.questionText || item?.question || "").trim();
-        const opts = Array.isArray(item?.options) ? item.options.map((o) => String(o ?? "").trim()) : [];
-        const marksVal = item?.marks !== undefined ? Number(item.marks) : 4;
-        const marksValid = !Number.isNaN(marksVal) && marksVal > 0;
-
-        let adjustedItem = item;
-        if (batchIsOneBased) {
-          const rawIdx = item?.correctIndex ?? item?.answerIndex ?? item?.correctOptionIndex;
-          if (rawIdx !== undefined && rawIdx !== null && Number.isInteger(Number(rawIdx))) {
-            adjustedItem = { ...item, correctIndex: Number(rawIdx) - 1 };
-          }
-        }
-
-        const ansEval = resolveAnswerIndexForMcq(adjustedItem, opts);
-        const normKey = qText.toLowerCase();
-        const isDup = Boolean(normKey) && (existingTexts.has(normKey) || batchSeenTexts.has(normKey));
-
-        let reason = "";
-        let isDuplicateRow = false;
-        if (!qText) {
-          reason = "Missing questionText";
-        } else if (!ansEval.valid) {
-          reason = ansEval.reason;
-        } else if (!marksValid) {
-          reason = "Invalid marks (must be > 0)";
-        } else if (isDup) {
-          reason = "Duplicate question (already exists in Question Bank or JSON file)";
-          isDuplicateRow = true;
-        }
-
-        const isValid = !reason;
-        const resolvedIdx = ansEval.valid ? ansEval.index : 0;
-        const resolvedAnswerText = ansEval.valid ? opts[resolvedIdx] : "";
-
-        const normalizedObj = {
-          title: String(item?.title || item?.topicName || item?.subjectName || "Imported MCQ").trim(),
-          questionText: qText,
-          questionType: String(item?.questionType || "Single Correct MCQ").trim(),
-          language: String(item?.language || "English").trim(),
-          difficulty: String(item?.difficulty || "Medium").trim(),
-          className: String(item?.className || "General").trim(),
-          subjectName: String(item?.subjectName || "General").trim(),
-          chapterName: String(item?.chapterName || item?.topicName || "General").trim(),
-          topicName: String(item?.topicName || item?.chapterName || "General").trim(),
-          options: opts,
-          correctIndex: resolvedIdx,
-          correctAnswer: resolvedAnswerText,
-          marks: marksValid ? marksVal : 4,
-          negativeMarks: Number(item?.negativeMarks) || 0,
-          explanation: String(item?.explanation || "").trim(),
-          status: "Published",
-          _valid: isValid,
-          _reason: reason
-        };
-
-        rows.push(normalizedObj);
-        if (isValid) {
-          batchSeenTexts.add(normKey);
-          valid.push(normalizedObj);
-        } else if (isDuplicateRow) {
-          duplicateOnly++;
-        } else {
-          invalidOnly++;
-        }
-      });
-
-      qJsonState.importPreviewRows = rows;
-      qJsonState.importValidItems = valid;
-      qJsonState.importInvalidOnlyCount = invalidOnly;
-      qJsonState.importDuplicateCount = duplicateOnly;
-      qJsonState.importInvalidCount = invalidOnly + duplicateOnly;
-    }
-
-    window.cancelJsonImportDraft = () => {
-      qJsonState.importFileName = "";
-      qJsonState.importRawText = "";
-      qJsonState.importPreviewRows = [];
-      qJsonState.importValidItems = [];
-      qJsonState.importInvalidCount = 0;
-      qJsonState.importInvalidOnlyCount = 0;
-      qJsonState.importDuplicateCount = 0;
-      qJsonState.importErrorMsg = "";
-      renderCurrentRoute();
-    };
-
-    window.confirmBulkQuestionsImport = async () => {
-      if (busyLocks.has("confirmBulkQuestionsImport")) return;
-      if ((state.user?.email || "").trim().toLowerCase() !== SUPER_ADMIN_EMAIL) {
-        return showToast("Only authorized Super Admin can import questions.", "danger");
-      }
-      if (!qJsonState.importValidItems.length || qJsonState.importInvalidCount > 0) {
-        return showToast("Resolve invalid/duplicate questions before bulk import.", "danger");
-      }
-
-      busyLocks.add("confirmBulkQuestionsImport");
-      const btn = document.getElementById("confirm-bulk-json-btn");
-      if (btn) btn.disabled = true;
-
-      const totalToImport = qJsonState.importValidItems.length;
-      const fname = qJsonState.importFileName || "questions_import.json";
-
-      try {
-        await runFirebaseOperation(async () => {
-          const chunkSize = 450;
-          const questionsCol = collection(db, "questions");
-
-          for (let i = 0; i < qJsonState.importValidItems.length; i += chunkSize) {
-            const chunk = qJsonState.importValidItems.slice(i, i + chunkSize);
-            const batch = writeBatch(db);
-            chunk.forEach((qItem) => {
-              const { _valid, _reason, ...cleanPayload } = qItem;
-              const newDocRef = doc(questionsCol);
-              batch.set(newDocRef, {
-                ...cleanPayload,
-                createdAt: serverTimestamp(),
-                updatedAt: serverTimestamp()
-              });
-            });
-            await batch.commit();
-          }
-
-          await addDoc(collection(db, "import_history"), {
-            fileName: fname,
-            adminEmail: state.user.email,
-            adminUid: state.user.uid,
-            importedCount: totalToImport,
-            rejectedCount: 0,
-            status: "SUCCESS",
-            importedAt: new Date().toISOString(),
-            createdAt: serverTimestamp()
-          });
-
-          await logAdminAction("BULK_JSON_IMPORT_BATCH", "QUESTIONS", fname, "SUCCESS", { importedCount: totalToImport });
-          window.cancelJsonImportDraft();
-          await syncAllFirestoreCollections("Refreshing Question Bank...");
-          qJsonState.subTab = "bank";
-          renderCurrentRoute();
-          showToast(`Successfully imported ${totalToImport} questions via Firestore batch!`, "success");
-        }, { title: "Firestore Batch Import", message: `Writing ${totalToImport} questions in safe Firestore batches...` });
-      } finally {
-        busyLocks.delete("confirmBulkQuestionsImport");
-        const reBtn = document.getElementById("confirm-bulk-json-btn");
-        if (reBtn) reBtn.disabled = false;
-      }
-    };
-
-    function renderJsonQuestionBankSubTab() {
-      const f = qJsonState.bankFilters;
-      const allQs = state.collections.questions || [];
-      const subjects = [...new Set(allQs.map((q) => q.subjectName).filter(Boolean))];
-      const topics = [...new Set(allQs.map((q) => q.topicName || q.chapterName).filter(Boolean))];
-      const classes = [...new Set(allQs.map((q) => q.className).filter(Boolean))];
-
-      const filtered = allQs.filter((q) => {
-        if (f.subject && q.subjectName !== f.subject) return false;
-        if (f.topic && (q.topicName || q.chapterName) !== f.topic) return false;
-        if (f.className && q.className !== f.className) return false;
-        if (f.difficulty && q.difficulty !== f.difficulty) return false;
-        if (f.search) {
-          const s = f.search.trim().toLowerCase();
-          if (!String(q.questionText || "").toLowerCase().includes(s) && !String(q.title || "").toLowerCase().includes(s)) {
-            return false;
-          }
-        }
-        return true;
-      });
-
-      return `
-        <div class="bg-white dark:bg-[#101B32] border border-[#E2E8F0] dark:border-slate-800 rounded-2xl p-6 shadow-sm space-y-4 text-xs">
-          <div class="flex flex-wrap items-center justify-between gap-3">
-            <div class="flex flex-wrap gap-2">
-              <input type="text" value="${escapeHtml(f.search)}" oninput="qJsonState.bankFilters.search=this.value; renderCurrentRoute()" placeholder="Search questions..." class="px-3 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700 w-52" />
-              <select onchange="qJsonState.bankFilters.subject=this.value; renderCurrentRoute()" class="px-3 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700">
-                <option value="">All Subjects</option>
-                ${subjects.map((s) => `<option ${f.subject === s ? "selected" : ""}>${escapeHtml(s)}</option>`).join("")}
-              </select>
-              <select onchange="qJsonState.bankFilters.topic=this.value; renderCurrentRoute()" class="px-3 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700">
-                <option value="">All Topics</option>
-                ${topics.map((t) => `<option ${f.topic === t ? "selected" : ""}>${escapeHtml(t)}</option>`).join("")}
-              </select>
-              <select onchange="qJsonState.bankFilters.className=this.value; renderCurrentRoute()" class="px-3 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700">
-                <option value="">All Classes</option>
-                ${classes.map((c) => `<option ${f.className === c ? "selected" : ""}>${escapeHtml(c)}</option>`).join("")}
-              </select>
-              <select onchange="qJsonState.bankFilters.difficulty=this.value; renderCurrentRoute()" class="px-3 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700">
-                <option value="">All Difficulties</option>
-                <option ${f.difficulty === "Easy" ? "selected" : ""}>Easy</option>
-                <option ${f.difficulty === "Medium" ? "selected" : ""}>Medium</option>
-                <option ${f.difficulty === "Hard" ? "selected" : ""}>Hard</option>
-              </select>
-            </div>
-            <button type="button" onclick="exportFilteredQuestionsJson()" class="px-4 py-2 rounded-xl bg-[#2563EB] text-white font-bold cursor-pointer">Export JSON (${filtered.length})</button>
-          </div>
-
-          <div class="overflow-x-auto">
-            <table class="w-full text-left">
-              <thead>
-                <tr class="border-b dark:border-slate-800 text-[#64748B] uppercase">
-                  <th class="py-3 px-3">Question</th>
-                  <th class="py-3 px-3">Subject / Topic</th>
-                  <th class="py-3 px-3">Class / Diff</th>
-                  <th class="py-3 px-3">Marks</th>
-                  <th class="py-3 px-3 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody class="divide-y dark:divide-slate-800">
-                ${filtered.length ? filtered.map((q) => `
-                  <tr>
-                    <td class="py-3 px-3 font-semibold max-w-sm truncate">${escapeHtml(q.questionText || q.title || "-")}</td>
-                    <td class="py-3 px-3">${escapeHtml(q.subjectName || "-")} / ${escapeHtml(q.topicName || q.chapterName || "-")}</td>
-                    <td class="py-3 px-3">${escapeHtml(q.className || "-")} • ${escapeHtml(q.difficulty || "Medium")}</td>
-                    <td class="py-3 px-3 font-bold">+${q.marks || 1}</td>
-                    <td class="py-3 px-3 text-right space-x-1">
-                      <button type="button" onclick="previewQuestionModal('${q.id}')" class="px-2.5 py-1 rounded bg-slate-200 dark:bg-slate-800 font-bold cursor-pointer">View</button>
-                      <button type="button" onclick="openEditBankQuestionModal('${q.id}')" class="px-2.5 py-1 rounded bg-[#2563EB]/15 text-[#2563EB] font-bold cursor-pointer">Edit</button>
-                      <button type="button" onclick="deleteRecord('questions', '${q.id}', 'QUESTIONS')" class="px-2.5 py-1 rounded bg-[#DC4545]/15 text-[#DC4545] font-bold cursor-pointer">Delete</button>
-                    </td>
-                  </tr>
-                `).join("") : `<tr><td colspan="5" class="py-8 text-center text-[#64748B]">No questions match current filters.</td></tr>`}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      `;
-    }
-
-    window.exportFilteredQuestionsJson = () => {
-      const data = JSON.stringify(state.collections.questions || [], null, 2);
-      const blob = new Blob([data], { type: "application/json;charset=utf-8;" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = "examora_question_bank.json";
-      a.click();
-    };
-
-    window.openEditBankQuestionModal = (qId) => {
-      const q = state.collections.questions.find((item) => item.id === qId);
-      if (!q) return;
-      openModal(
-        "Edit Question",
-        `<div class="space-y-3 text-xs">
-          <div><label class="font-bold">Question Text *</label><textarea id="edit-q-text" rows="3" class="w-full mt-1 p-2.5 rounded-lg border dark:bg-slate-900 dark:border-slate-700">${escapeHtml(q.questionText || "")}</textarea></div>
-          <div class="grid grid-cols-2 gap-3">
-            <div><label class="font-bold">Subject</label><input id="edit-q-sub" value="${escapeHtml(q.subjectName || "")}" class="w-full mt-1 px-3 py-2 rounded-lg border dark:bg-slate-900 dark:border-slate-700" /></div>
-            <div><label class="font-bold">Topic</label><input id="edit-q-top" value="${escapeHtml(q.topicName || q.chapterName || "")}" class="w-full mt-1 px-3 py-2 rounded-lg border dark:bg-slate-900 dark:border-slate-700" /></div>
-          </div>
-          <div class="grid grid-cols-2 gap-3">
-            <div><label class="font-bold">Correct Answer</label><input id="edit-q-ans" value="${escapeHtml(q.correctAnswer || "")}" class="w-full mt-1 px-3 py-2 rounded-lg border dark:bg-slate-900 dark:border-slate-700" /></div>
-            <div><label class="font-bold">Marks</label><input id="edit-q-marks" type="number" step="0.5" value="${Number(q.marks || 1)}" class="w-full mt-1 px-3 py-2 rounded-lg border dark:bg-slate-900 dark:border-slate-700" /></div>
-          </div>
-        </div>`,
-        `<button type="button" onclick="closeModal()" class="px-4 py-2 rounded-lg border text-xs font-semibold cursor-pointer">Cancel</button>
-         <button type="button" onclick="saveEditedBankQuestion('${q.id}')" class="px-5 py-2 rounded-lg bg-[#2563EB] text-white text-xs font-bold cursor-pointer">Save Changes</button>`
-      );
-    };
-
-    window.saveEditedBankQuestion = async (qId) => {
-      if ((state.user?.email || "").trim().toLowerCase() !== SUPER_ADMIN_EMAIL) {
-        return showToast("Only authorized Super Admin can edit questions.", "danger");
-      }
-      await runFirebaseOperation(async () => {
-        await updateDoc(doc(db, "questions", qId), {
-          questionText: document.getElementById("edit-q-text").value.trim(),
-          subjectName: document.getElementById("edit-q-sub").value.trim(),
-          topicName: document.getElementById("edit-q-top").value.trim(),
-          correctAnswer: document.getElementById("edit-q-ans").value.trim(),
-          marks: Number(document.getElementById("edit-q-marks").value) || 1,
-          updatedAt: serverTimestamp()
-        });
-        await logAdminAction("EDIT_QUESTION", "QUESTIONS", qId);
-        closeModal();
-        await syncAllFirestoreCollections("Refreshing Questions...");
-        renderCurrentRoute();
-        showToast("Question updated in Firestore.", "success");
-      }, { title: "Saving Question", message: "Updating Question in Firestore..." });
-    };
-
-    function renderImportHistorySubTab() {
-      const logs = state.collections.import_history || [];
-      return `
-        <div class="bg-white dark:bg-[#101B32] border border-[#E2E8F0] dark:border-slate-800 rounded-2xl p-6 shadow-sm overflow-x-auto text-xs">
-          <table class="w-full text-left">
-            <thead>
-              <tr class="border-b dark:border-slate-800 text-[#64748B] uppercase">
-                <th class="py-3 px-3">Date &amp; Time</th>
-                <th class="py-3 px-3">Admin</th>
-                <th class="py-3 px-3">File Name</th>
-                <th class="py-3 px-3">Imported</th>
-                <th class="py-3 px-3">Rejected</th>
-                <th class="py-3 px-3">Status</th>
-              </tr>
-            </thead>
-            <tbody class="divide-y dark:divide-slate-800">
-              ${logs.length ? logs.map((l) => `
-                <tr>
-                  <td class="py-3 px-3">${escapeHtml(l.importedAt || (l.createdAt?.toDate ? l.createdAt.toDate().toLocaleString() : "-"))}</td>
-                  <td class="py-3 px-3 font-semibold">${escapeHtml(l.adminEmail || "-")}</td>
-                  <td class="py-3 px-3 font-mono">${escapeHtml(l.fileName || "-")}</td>
-                  <td class="py-3 px-3 font-bold text-[#16A36A]">${l.importedCount ?? 0}</td>
-                  <td class="py-3 px-3 font-bold text-[#DC4545]">${l.rejectedCount ?? 0}</td>
-                  <td class="py-3 px-3">${statusBadge(l.status || "SUCCESS")}</td>
-                </tr>
-              `).join("") : `<tr><td colspan="6" class="py-8 text-center text-[#64748B]">No JSON import history records yet.</td></tr>`}
-            </tbody>
-          </table>
-        </div>
-      `;
-    }
 
     function renderReportsModule(vp) {
       vp.innerHTML = `
