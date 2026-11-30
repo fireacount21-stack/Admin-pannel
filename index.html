@@ -521,6 +521,11 @@
     // =========================================================================
     let isGoogleLoginBusy = false;
 
+    function isLikelyMobileBrowser() {
+      const ua = navigator.userAgent || "";
+      return /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(ua);
+    }
+
     window.handleGoogleSuperAdminLogin = async () => {
       if (isGoogleLoginBusy) return;
       isGoogleLoginBusy = true;
@@ -535,23 +540,34 @@
       if (btnLabel) btnLabel.textContent = "Connecting to Google...";
 
       showGlobalLoader("Firebase Google Sign-In", "Opening Google account selection...");
+      const provider = new GoogleAuthProvider();
+      provider.setCustomParameters({ prompt: "select_account" });
+
       try {
-        const provider = new GoogleAuthProvider();
-        provider.setCustomParameters({ prompt: "select_account" });
+        // On mobile browsers or GitHub Pages where popups/third-party storage can stall or loop,
+        // use signInWithRedirect on mobile and signInWithPopup on desktop with redirect fallback.
+        if (isLikelyMobileBrowser()) {
+          await signInWithRedirect(auth, provider);
+          return;
+        }
         const result = await signInWithPopup(auth, provider);
         await authorizeAdminUser(result.user);
       } catch (err) {
-        if (err?.code === "auth/popup-blocked" || err?.code === "auth/operation-not-supported-in-this-environment") {
+        if (
+          err?.code === "auth/popup-blocked" ||
+          err?.code === "auth/operation-not-supported-in-this-environment" ||
+          err?.code === "auth/web-storage-unsupported"
+        ) {
           try {
-            const redirectProvider = new GoogleAuthProvider();
-            redirectProvider.setCustomParameters({ prompt: "select_account" });
-            await signInWithRedirect(auth, redirectProvider);
+            await signInWithRedirect(auth, provider);
             return;
           } catch (redirErr) {
+            const rMsg = mapFirestoreError(redirErr);
             if (errorText && errorBox) {
-              errorText.textContent = mapFirestoreError(redirErr);
+              errorText.textContent = rMsg;
               errorBox.classList.remove("hidden");
             }
+            showToast(rMsg, "danger");
           }
         } else if (err?.code === "auth/popup-closed-by-user" || err?.code === "auth/cancelled-popup-request") {
           showToast("Google sign-in was cancelled.", "info");
@@ -571,12 +587,23 @@
       }
     };
 
-    getRedirectResult(auth).catch((err) => {
-      if (err?.message) {
-        document.getElementById("login-error-text").textContent = err.message;
-        document.getElementById("login-error-box").classList.remove("hidden");
-      }
-    });
+    getRedirectResult(auth)
+      .then(async (redirRes) => {
+        if (redirRes && redirRes.user) {
+          await authorizeAdminUser(redirRes.user);
+        }
+      })
+      .catch((err) => {
+        hideGlobalLoader(true);
+        if (err?.code === "auth/popup-closed-by-user" || err?.code === "auth/cancelled-popup-request") return;
+        const msg = mapFirestoreError(err);
+        const errorBox = document.getElementById("login-error-box");
+        const errorText = document.getElementById("login-error-text");
+        if (errorText && errorBox) {
+          errorText.textContent = msg;
+          errorBox.classList.remove("hidden");
+        }
+      });
 
     let authorizingUidInFlight = null;
 
