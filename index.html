@@ -1909,6 +1909,14 @@
     }
 
     function validateCsvRowsAndHeaders(rawText) {
+      // Build a safe duplicate lookup from the already-loaded Question Bank.
+      // The previous version referenced existingExamQuestionTexts without declaring it,
+      // which threw a ReferenceError and caused the generic "CSV validation failed" message.
+      const existingExamQuestionTexts = new Set(
+        (Array.isArray(state.collections?.questions) ? state.collections.questions : [])
+          .map((q) => normalizeForCompare(q?.questionText || q?.question || q?.text || ""))
+          .filter(Boolean)
+      );
       const { records, unclosedQuotes } = parseCsvDocument(rawText);
       const nonEmptyRecords = records.filter((r) => r.some((cell) => String(cell ?? "").trim() !== ""));
 
