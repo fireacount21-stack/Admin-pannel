@@ -528,93 +528,154 @@
     // =========================================================================
     // 3. SUPER ADMIN AUTHENTICATION & AUTHORIZATION
     // =========================================================================
-    window.handleGoogleSuperAdminLogin = async () => {
+    let isLoginInProgress = false;
+    let isAuthorizingSession = false;
+    let lastAuthorizedSessionKey = "";
+
+    function setLoginError(msg) {
       const errorBox = document.getElementById("login-error-box");
       const errorText = document.getElementById("login-error-text");
+      if (errorText) errorText.textContent = msg;
+      if (errorBox) errorBox.classList.remove("hidden");
+    }
+
+    function clearLoginError() {
+      const errorBox = document.getElementById("login-error-box");
+      if (errorBox) errorBox.classList.add("hidden");
+    }
+
+    function resetLoginButtonState() {
       const btn = document.getElementById("google-login-btn");
       const btnLabel = document.getElementById("login-btn-label");
-      errorBox.classList.add("hidden");
-      btn.disabled = true;
-      btnLabel.textContent = "Connecting to Firebase Auth...";
+      if (btn) btn.disabled = false;
+      if (btnLabel) btnLabel.textContent = "Continue with Google";
+    }
+
+    window.handleGoogleSuperAdminLogin = async () => {
+      if (isLoginInProgress || isAuthorizingSession) return;
+      const btn = document.getElementById("google-login-btn");
+      const btnLabel = document.getElementById("login-btn-label");
+
+      isLoginInProgress = true;
+      clearLoginError();
+      if (btn) btn.disabled = true;
+      if (btnLabel) btnLabel.textContent = "Connecting to Google...";
 
       showGlobalLoader("Firebase Authentication", "Verifying Google identity for EXAMORA Super Admin...");
       try {
         const provider = new GoogleAuthProvider();
         provider.setCustomParameters({ prompt: "select_account" });
         const result = await signInWithPopup(auth, provider);
-        await authorizeAdminUser(result.user);
+        if (result?.user) {
+          await authorizeAdminUser(result.user, { force: true });
+        }
       } catch (err) {
-        if (err.code === "auth/popup-blocked" || err.code === "auth/operation-not-supported-in-this-environment") {
+        const code = err?.code || "";
+        if (code === "auth/popup-blocked" || code === "auth/operation-not-supported-in-this-environment") {
           try {
+            if (btnLabel) btnLabel.textContent = "Redirecting to Google...";
             await signInWithRedirect(auth, new GoogleAuthProvider());
             return;
           } catch (redirErr) {
-            errorText.textContent = mapFirestoreError(redirErr);
-            errorBox.classList.remove("hidden");
+            setLoginError(redirErr?.message || mapFirestoreError(redirErr));
           }
-        } else if (err.code !== "auth/popup-closed-by-user") {
-          errorText.textContent = err?.message || "Access Denied. Your Google account is not authorized to access the EXAMORA Admin Panel.";
-          errorBox.classList.remove("hidden");
+        } else if (code === "auth/popup-closed-by-user") {
+          setLoginError("Google sign-in popup was closed before completing.");
+        } else if (code === "auth/network-request-failed") {
+          setLoginError("Network error during Google sign-in. Please check your connection and try again.");
+        } else {
+          setLoginError(err?.message || "Access Denied. Your Google account is not authorized to access the EXAMORA Admin Panel.");
         }
       } finally {
-        btn.disabled = false;
-        btnLabel.textContent = "Continue with Google";
+        isLoginInProgress = false;
+        resetLoginButtonState();
         hideGlobalLoader(true);
       }
     };
 
-    getRedirectResult(auth).catch((err) => {
-      if (err?.message) {
-        document.getElementById("login-error-text").textContent = err.message;
-        document.getElementById("login-error-box").classList.remove("hidden");
-      }
-    });
+    getRedirectResult(auth)
+      .then(async (redirResult) => {
+        if (redirResult?.user) {
+          await authorizeAdminUser(redirResult.user, { force: true });
+        }
+      })
+      .catch((err) => {
+        if (err?.message && err?.code !== "auth/no-auth-event") {
+          setLoginError(err.message);
+        }
+      });
 
-    async function authorizeAdminUser(firebaseUser) {
-      const errorBox = document.getElementById("login-error-box");
-      const errorText = document.getElementById("login-error-text");
-
+    async function authorizeAdminUser(firebaseUser, { force = false } = {}) {
       if (!firebaseUser) {
+        lastAuthorizedSessionKey = "";
         showLoginScreen();
         return;
       }
 
       const normalizedEmail = (firebaseUser.email || "").trim().toLowerCase();
       if (!firebaseUser.emailVerified || normalizedEmail !== SUPER_ADMIN_EMAIL) {
-        await signOut(auth);
-        errorText.textContent = "Access Denied. Your Google account is not authorized to access the EXAMORA Admin Panel.";
-        errorBox.classList.remove("hidden");
+        lastAuthorizedSessionKey = "";
+        state.user = null;
+        state.role = null;
+        try {
+          await signOut(auth);
+        } catch {}
+        setLoginError("Access Denied. Your Google account is not authorized to access the EXAMORA Admin Panel.");
+        resetLoginButtonState();
         showLoginScreen();
+        hideGlobalLoader(true);
         return;
       }
 
-      // Attempt optional backend custom claim bootstrap without blocking if Cloud Functions are not deployed yet
+      const sessionKey = `${firebaseUser.uid}:${normalizedEmail}`;
+      if (!force && isAuthorizingSession) return;
+      if (!force && lastAuthorizedSessionKey === sessionKey && state.user?.uid === firebaseUser.uid) {
+        document.getElementById("login-screen").classList.add("hidden");
+        document.getElementById("admin-shell").classList.remove("hidden");
+        return;
+      }
+
+      isAuthorizingSession = true;
+      clearLoginError();
+      showGlobalLoader("Loading Admin Dashboard", "Verifying session & syncing EXAMORA Firestore records...");
+
       try {
-        const verifyFn = httpsCallable(functions, "verifyAndBootstrapSuperAdmin");
-        const res = await verifyFn();
-        if (res.data?.refreshTokenRequired) {
-          await firebaseUser.getIdToken(true);
+        // Attempt optional backend custom claim bootstrap without blocking if Cloud Functions are not deployed yet
+        try {
+          const verifyFn = httpsCallable(functions, "verifyAndBootstrapSuperAdmin");
+          const res = await verifyFn();
+          if (res.data?.refreshTokenRequired) {
+            await firebaseUser.getIdToken(true);
+          }
+          state.systemHealth.functions = "Connected";
+        } catch {
+          state.systemHealth.functions = "Optional / Not Deployed";
         }
-        state.systemHealth.functions = "Connected";
-      } catch {
-        state.systemHealth.functions = "Optional / Not Deployed";
+
+        state.user = firebaseUser;
+        state.role = "SUPER_ADMIN";
+        state.systemHealth.auth = "Connected";
+        lastAuthorizedSessionKey = sessionKey;
+
+        document.getElementById("topbar-admin-name").textContent = firebaseUser.displayName || "Super Admin";
+        if (firebaseUser.photoURL) {
+          document.getElementById("topbar-avatar").src = firebaseUser.photoURL;
+        }
+
+        document.getElementById("login-screen").classList.add("hidden");
+        document.getElementById("admin-shell").classList.remove("hidden");
+
+        await syncAllFirestoreCollections("Loading Dashboard...");
+        renderSidebar();
+        renderCurrentRoute();
+      } catch (err) {
+        setLoginError(mapFirestoreError(err));
+        showLoginScreen();
+      } finally {
+        isAuthorizingSession = false;
+        resetLoginButtonState();
+        hideGlobalLoader(true);
       }
-
-      state.user = firebaseUser;
-      state.role = "SUPER_ADMIN";
-      state.systemHealth.auth = "Connected";
-
-      document.getElementById("topbar-admin-name").textContent = firebaseUser.displayName || "Super Admin";
-      if (firebaseUser.photoURL) {
-        document.getElementById("topbar-avatar").src = firebaseUser.photoURL;
-      }
-
-      document.getElementById("login-screen").classList.add("hidden");
-      document.getElementById("admin-shell").classList.remove("hidden");
-
-      await syncAllFirestoreCollections("Loading Dashboard...");
-      renderSidebar();
-      renderCurrentRoute();
     }
 
     function showLoginScreen() {
@@ -623,26 +684,35 @@
     }
 
     window.handleAdminLogout = async () => {
+      if (isAuthorizingSession) return;
       await runFirebaseOperation(async () => {
+        lastAuthorizedSessionKey = "";
+        isLoginInProgress = false;
         await signOut(auth);
         state.user = null;
+        state.role = null;
+        resetLoginButtonState();
         showLoginScreen();
         showToast("Signed out securely.", "info");
       }, { title: "Logging Out", message: "Ending Super Admin session..." });
     };
 
-    onAuthStateChanged(auth, async (user) => {
-      if (user) {
-        showGlobalLoader("Verifying Session", "Checking Super Admin authorization...");
-        try {
-          await authorizeAdminUser(user);
-        } finally {
+    if (!window.__examoraAdminAuthObserverAttached) {
+      window.__examoraAdminAuthObserverAttached = true;
+      onAuthStateChanged(auth, async (user) => {
+        if (isLoginInProgress) return;
+        if (user) {
+          await authorizeAdminUser(user, { force: false });
+        } else {
+          lastAuthorizedSessionKey = "";
+          state.user = null;
+          state.role = null;
+          resetLoginButtonState();
+          showLoginScreen();
           hideGlobalLoader(true);
         }
-      } else {
-        showLoginScreen();
-      }
-    });
+      });
+    }
 
     // =========================================================================
     // 4. FIRESTORE DATA SYNC & IMMUTABLE AUDIT LOGGING
@@ -1677,7 +1747,8 @@
     function parseCsvDocument(rawText) {
       const text = String(rawText ?? "").replace(/^﻿/, "").replace(/
 /g, "
-").replace(//g, "
+").replace(/
+/g, "
 ");
       const records = [];
       let row = [];
