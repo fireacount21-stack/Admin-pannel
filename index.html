@@ -1745,11 +1745,8 @@
 
     // Full RFC-4180 + multiline + UTF-8 BOM CSV parser (never corrupts quoted commas, quotes, or newlines)
     function parseCsvDocument(rawText) {
-      const text = String(rawText ?? "").replace(/^﻿/, "").replace(/
-/g, "
-").replace(/
-/g, "
-");
+      // Normalize CRLF and lone CR without breaking quoted multiline fields.
+      const text = String(rawText ?? "").replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
       const records = [];
       let row = [];
       let field = "";
@@ -1768,30 +1765,30 @@
           } else {
             field += ch;
           }
+        } else if (ch === '"') {
+          if (field.length === 0) inQuotes = true;
+          else field += ch;
+        } else if (ch === ",") {
+          row.push(field.trim());
+          field = "";
+        } else if (ch === "\n") {
+          row.push(field.trim());
+          if (row.some((cell) => cell !== "")) records.push(row);
+          row = [];
+          field = "";
         } else {
-          if (ch === '"') {
-            inQuotes = true;
-          } else if (ch === ",") {
-            row.push(field.trim());
-            field = "";
-          } else if (ch === "
-") {
-            row.push(field.trim());
-            records.push(row);
-            row = [];
-            field = "";
-          } else {
-            field += ch;
-          }
+          field += ch;
         }
       }
 
+      if (inQuotes) return { records, unclosedQuotes: true };
+
       if (field.length > 0 || row.length > 0) {
         row.push(field.trim());
-        records.push(row);
+        if (row.some((cell) => cell !== "")) records.push(row);
       }
 
-      return { records, unclosedQuotes: inQuotes };
+      return { records, unclosedQuotes: false };
     }
 
     function parseCsvRow(line) {
