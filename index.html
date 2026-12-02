@@ -393,6 +393,8 @@
       };
     }
 
+    const selectedQuestionBankIds = new Set();
+
     const state = {
       user: null,
       role: null,
@@ -1641,9 +1643,22 @@
         </div>
 
         <div class="bg-white dark:bg-[#101B32] border border-[#E2E8F0] dark:border-slate-800 rounded-2xl p-5 shadow-sm overflow-x-auto">
+          <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+            <label class="inline-flex items-center gap-2 text-xs font-bold cursor-pointer">
+              <input id="question-bank-select-all" type="checkbox" onchange="toggleAllQuestionBankRows(this.checked)" class="w-4 h-4 accent-blue-600" />
+              Select All (${questions.length})
+            </label>
+            <div class="flex items-center gap-2">
+              <span id="question-bank-selected-count" class="text-xs font-semibold text-[#64748B]">${selectedQuestionBankIds.size} selected</span>
+              <button type="button" onclick="deleteSelectedQuestionBankRows()" ${selectedQuestionBankIds.size ? "" : "disabled"} class="px-3 py-2 rounded-xl bg-[#DC4545] disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-bold cursor-pointer">
+                <i data-lucide="trash-2" class="w-4 h-4 inline-block mr-1"></i> Delete Selected
+              </button>
+            </div>
+          </div>
           <table class="w-full text-left text-xs">
             <thead>
               <tr class="border-b border-[#E2E8F0] dark:border-slate-800 text-[#64748B] uppercase">
+                <th class="py-3 px-3">Select</th>
                 <th class="py-3 px-3">Question Preview</th>
                 <th class="py-3 px-3">Subject / Chapter</th>
                 <th class="py-3 px-3">Type</th>
@@ -1656,6 +1671,7 @@
             <tbody class="divide-y divide-[#E2E8F0] dark:divide-slate-800">
               ${questions.length ? questions.map((q) => `
                 <tr>
+                  <td class="py-3 px-3"><input type="checkbox" class="w-4 h-4 accent-blue-600" ${selectedQuestionBankIds.has(q.id) ? "checked" : ""} onchange="toggleQuestionBankRow('${q.id}', this.checked)" aria-label="Select question" /></td>
                   <td class="py-3 px-3 max-w-xs">
                     <div class="font-bold truncate">${escapeHtml(q.title || "Untitled")}</div>
                     <div class="text-[#64748B] truncate">${escapeHtml(q.questionText || "")}</div>
@@ -1672,12 +1688,54 @@
                     <button type="button" onclick="deleteRecord('questions', '${q.id}', 'QUESTIONS')" class="px-2 py-1 rounded bg-[#DC4545]/15 text-[#DC4545] font-semibold cursor-pointer">Delete</button>
                   </td>
                 </tr>
-              `).join("") : `<tr><td colspan="7" class="py-8 text-center text-[#64748B]">No questions in Question Bank yet.</td></tr>`}
+              `).join("") : `<tr><td colspan="8" class="py-8 text-center text-[#64748B]">No questions in Question Bank yet.</td></tr>`}
             </tbody>
           </table>
         </div>
       `;
     }
+
+    window.toggleQuestionBankRow = (id, checked) => {
+      if (checked) selectedQuestionBankIds.add(id);
+      else selectedQuestionBankIds.delete(id);
+      renderCurrentRoute();
+    };
+
+    window.toggleAllQuestionBankRows = (checked) => {
+      const questions = state.collections.questions || [];
+      if (checked) questions.forEach((q) => selectedQuestionBankIds.add(q.id));
+      else questions.forEach((q) => selectedQuestionBankIds.delete(q.id));
+      renderCurrentRoute();
+    };
+
+    window.deleteSelectedQuestionBankRows = async () => {
+      const questions = state.collections.questions || [];
+      const validIds = questions.map((q) => q.id).filter((id) => selectedQuestionBankIds.has(id));
+      if (!validIds.length) {
+        showToast("Please select at least one question.", "warning");
+        return;
+      }
+      const confirmed = confirm(`WARNING: Permanently delete ${validIds.length} selected question(s) from the Question Bank? This cannot be undone.`);
+      if (!confirmed) return;
+      if (busyLocks.has("bulkDeleteQuestions")) return;
+      busyLocks.add("bulkDeleteQuestions");
+      try {
+        await runFirebaseOperation(async () => {
+          for (let i = 0; i < validIds.length; i += 450) {
+            const batch = writeBatch(db);
+            validIds.slice(i, i + 450).forEach((id) => batch.delete(doc(db, "questions", id)));
+            await batch.commit();
+          }
+          await logAdminAction("BULK_DELETE_QUESTIONS", "QUESTIONS", `${validIds.length} question(s)`);
+          validIds.forEach((id) => selectedQuestionBankIds.delete(id));
+          await syncAllFirestoreCollections("Refreshing Question Bank...");
+          renderCurrentRoute();
+          showToast(`${validIds.length} question(s) deleted successfully.`, "success");
+        }, { title: "Deleting Selected Questions", message: `Deleting ${validIds.length} selected question(s) from Firestore...` });
+      } finally {
+        busyLocks.delete("bulkDeleteQuestions");
+      }
+    };
 
     window.updateQuestionStatus = async (id, status) => {
       await runFirebaseOperation(async () => {
