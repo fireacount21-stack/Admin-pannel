@@ -405,6 +405,7 @@
       questionStep: 1,
       questionStepError: "",
       questionForm: createDefaultQuestionForm(),
+      quickQuestionDraft: null,
       systemHealth: {
         firebaseInit: true,
         auth: "Untested",
@@ -511,6 +512,7 @@
       { id: "questions", label: "Question Bank", path: "/admin/questions", icon: "help-circle" },
       { id: "import-questions-csv", label: "Import Questions (CSV)", path: "/admin/questions/import-csv", icon: "file-spreadsheet" },
       { id: "questions-create", label: "Create Question", path: "/admin/questions/create", icon: "file-plus-2" },
+      { id: "quick-questions", label: "Quick Questions", path: "/admin/questions/quick", icon: "zap" },
       { id: "ai-generator", label: "AI Question Generator", path: "/admin/ai-generator", icon: "sparkles" },
       { id: "subjects", label: "Subjects & Chapters", path: "/admin/subjects", icon: "book-open" },
       { id: "exams", label: "Exam Management", path: "/admin/exams", icon: "clipboard-list" },
@@ -954,6 +956,7 @@
         case "questions": renderQuestionBankModule(vp); break;
         case "import-questions-csv": renderImportQuestionsCsvModule(vp); break;
         case "questions-create": renderCreateQuestion4StepModule(vp); break;
+        case "quick-questions": renderQuickQuestionModule(vp); break;
         case "ai-generator": renderAIGeneratorModule(vp); break;
         case "subjects": renderSubjectsChaptersModule(vp); break;
         case "exams": renderExamsModule(vp); break;
@@ -1635,6 +1638,9 @@
             </button>
             <button type="button" onclick="navigateTo('ai-generator')" class="px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer">
               <i data-lucide="sparkles" class="w-4 h-4"></i> AI Generator
+            </button>
+            <button type="button" onclick="navigateTo('quick-questions')" class="px-4 py-2 rounded-xl bg-[#0F9F79] text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer">
+              <i data-lucide="zap" class="w-4 h-4"></i> Quick Question
             </button>
             <button type="button" onclick="navigateTo('questions-create')" class="px-4 py-2 rounded-xl bg-[#2563EB] text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer">
               <i data-lucide="plus" class="w-4 h-4"></i> Create Question
@@ -2797,6 +2803,109 @@
       } finally {
         state.isSavingQuestion = false;
         busyLocks.delete("save4StepQuestion");
+      }
+    };
+
+    // -------------------------------------------------------------------------
+    // QUICK QUESTION CREATOR — class list is derived from registered students
+    // -------------------------------------------------------------------------
+    function getRegisteredStudentClasses() {
+      const students = (state.collections.users || []).filter((u) =>
+        String(u.role || "").toUpperCase() === "STUDENT" && String(u.className || "").trim()
+      );
+      const seen = new Set();
+      return students.map((u) => String(u.className).trim()).filter((name) => {
+        const key = name.toLowerCase();
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      }).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+    }
+
+    function renderQuickQuestionModule(vp) {
+      const classes = getRegisteredStudentClasses();
+      const q = state.quickQuestionDraft || (state.quickQuestionDraft = {
+        className: "", subjectName: "", title: "", questionText: "", options: ["", "", "", ""],
+        correctAnswer: "", marks: 1, negativeMarks: 0, explanation: ""
+      });
+      if (!q.className && classes.length) q.className = classes[0];
+      vp.innerHTML = `
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div><h1 class="text-2xl font-extrabold">Quick Question</h1>
+            <p class="text-xs text-[#64748B]">Create and save an MCQ quickly. Class options are loaded automatically from registered students.</p></div>
+          <button type="button" onclick="navigateTo('questions')" class="px-4 py-2 rounded-xl border text-xs font-semibold cursor-pointer">← Question Bank</button>
+        </div>
+        <div class="bg-white dark:bg-[#101B32] border border-[#E2E8F0] dark:border-slate-800 rounded-2xl p-5 shadow-sm space-y-4 text-xs">
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <label class="font-bold">Class *</label>
+              <select id="qq-class" onchange="captureQuickQuestionInputs()" class="w-full mt-1 px-3 py-2.5 rounded-xl border dark:bg-slate-900 dark:border-slate-700 font-semibold">
+                <option value="">-- Select Registered Class --</option>
+                ${classes.map((c) => `<option value="${escapeHtml(c)}" ${q.className === c ? "selected" : ""}>${escapeHtml(c)}</option>`).join("")}
+              </select>
+              ${classes.length ? `<p class="mt-1 text-[10px] text-[#64748B]">${classes.length} registered class(es) found.</p>` : `<p class="mt-1 text-[10px] text-amber-600">No registered student class found. Register a student with a class first.</p>`}
+            </div>
+            <div><label class="font-bold">Subject *</label><input id="qq-subject" value="${escapeHtml(q.subjectName)}" oninput="captureQuickQuestionInputs()" placeholder="e.g. Science" class="w-full mt-1 px-3 py-2.5 rounded-xl border dark:bg-slate-900 dark:border-slate-700" /></div>
+            <div class="md:col-span-2"><label class="font-bold">Question Title (optional)</label><input id="qq-title" value="${escapeHtml(q.title)}" oninput="captureQuickQuestionInputs()" placeholder="Short title" class="w-full mt-1 px-3 py-2.5 rounded-xl border dark:bg-slate-900 dark:border-slate-700" /></div>
+            <div class="md:col-span-2"><label class="font-bold">Question *</label><textarea id="qq-text" rows="3" oninput="captureQuickQuestionInputs()" placeholder="Type your MCQ question..." class="w-full mt-1 px-3 py-2.5 rounded-xl border dark:bg-slate-900 dark:border-slate-700">${escapeHtml(q.questionText)}</textarea></div>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            ${[0,1,2,3].map((i) => `<div><label class="font-bold">Option ${String.fromCharCode(65+i)} *</label><input id="qq-opt-${i}" value="${escapeHtml(q.options[i] || "")}" oninput="captureQuickQuestionInputs()" placeholder="Option ${String.fromCharCode(65+i)}" class="w-full mt-1 px-3 py-2.5 rounded-xl border dark:bg-slate-900 dark:border-slate-700" /></div>`).join("")}
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div><label class="font-bold">Correct Option *</label><select id="qq-answer" onchange="captureQuickQuestionInputs()" class="w-full mt-1 px-3 py-2.5 rounded-xl border dark:bg-slate-900 dark:border-slate-700">
+              <option value="">-- Select Answer --</option>${[0,1,2,3].map((i) => `<option value="${String.fromCharCode(65+i)}" ${q.correctAnswer === String.fromCharCode(65+i) ? "selected" : ""}>Option ${String.fromCharCode(65+i)}</option>`).join("")}
+            </select></div>
+            <div><label class="font-bold">Marks</label><input id="qq-marks" type="number" min="0.5" step="0.5" value="${Number(q.marks)||1}" oninput="captureQuickQuestionInputs()" class="w-full mt-1 px-3 py-2.5 rounded-xl border dark:bg-slate-900 dark:border-slate-700" /></div>
+            <div><label class="font-bold">Negative Marks</label><input id="qq-negative" type="number" min="0" step="0.25" value="${Number(q.negativeMarks)||0}" oninput="captureQuickQuestionInputs()" class="w-full mt-1 px-3 py-2.5 rounded-xl border dark:bg-slate-900 dark:border-slate-700" /></div>
+          </div>
+          <div><label class="font-bold">Explanation (optional)</label><textarea id="qq-explanation" rows="2" oninput="captureQuickQuestionInputs()" placeholder="Short answer explanation..." class="w-full mt-1 px-3 py-2.5 rounded-xl border dark:bg-slate-900 dark:border-slate-700">${escapeHtml(q.explanation)}</textarea></div>
+          <div class="flex flex-wrap justify-end gap-2 border-t pt-4 dark:border-slate-700">
+            <button type="button" onclick="resetQuickQuestionDraft()" class="px-4 py-2.5 rounded-xl border font-bold cursor-pointer">Clear Form</button>
+            <button type="button" onclick="saveQuickQuestionToFirestore()" ${classes.length ? "" : "disabled"} class="px-5 py-2.5 rounded-xl bg-[#0F9F79] hover:bg-emerald-700 disabled:opacity-40 text-white font-extrabold cursor-pointer">Save Quick Question</button>
+          </div>
+        </div>`;
+    }
+
+    window.captureQuickQuestionInputs = () => {
+      const q = state.quickQuestionDraft || (state.quickQuestionDraft = {});
+      const val = (id) => document.getElementById(id)?.value ?? "";
+      q.className = val("qq-class"); q.subjectName = val("qq-subject"); q.title = val("qq-title");
+      q.questionText = val("qq-text"); q.options = [0,1,2,3].map((i) => val(`qq-opt-${i}`));
+      q.correctAnswer = val("qq-answer"); q.marks = Number(val("qq-marks")) || 0;
+      q.negativeMarks = Number(val("qq-negative")) || 0; q.explanation = val("qq-explanation");
+    };
+
+    window.resetQuickQuestionDraft = () => {
+      state.quickQuestionDraft = { className: "", subjectName: "", title: "", questionText: "", options: ["", "", "", ""], correctAnswer: "", marks: 1, negativeMarks: 0, explanation: "" };
+      renderCurrentRoute();
+    };
+
+    window.saveQuickQuestionToFirestore = async () => {
+      captureQuickQuestionInputs();
+      const q = state.quickQuestionDraft;
+      const classes = getRegisteredStudentClasses();
+      if (!classes.includes(q.className)) return showToast("Please select a class from registered students.", "danger");
+      if (!q.subjectName.trim() || !q.questionText.trim()) return showToast("Please enter Subject and Question.", "danger");
+      if (q.options.some((o) => !String(o).trim())) return showToast("Please fill all four options.", "danger");
+      if (!["A","B","C","D"].includes(q.correctAnswer)) return showToast("Please select the correct option.", "danger");
+      if (!(Number(q.marks) > 0)) return showToast("Please enter valid marks.", "danger");
+      const ok = await runFirebaseOperation(async () => {
+        const ref = await addDoc(collection(db, "questions"), {
+          title: q.title.trim() || q.questionText.trim().slice(0, 70), questionType: "Single Correct MCQ",
+          language: "English", difficulty: "Medium", className: q.className, subjectName: q.subjectName.trim(),
+          chapterName: "", topicName: "", questionText: q.questionText.trim(), questionImageUrl: "",
+          options: q.options.map((o) => o.trim()), correctAnswer: q.options["ABCD".indexOf(q.correctAnswer)].trim(),
+          correctOption: q.correctAnswer, marks: Number(q.marks), negativeMarks: Number(q.negativeMarks)||0,
+          explanation: q.explanation.trim(), status: "Draft", createdAt: serverTimestamp(), updatedAt: serverTimestamp()
+        });
+        await logAdminAction("CREATE_QUICK_QUESTION", "QUESTIONS", ref.id);
+      }, { title: "Saving Quick Question", message: "Saving question to Firestore..." });
+      if (ok !== null) {
+        state.quickQuestionDraft = { className: q.className, subjectName: "", title: "", questionText: "", options: ["", "", "", ""], correctAnswer: "", marks: 1, negativeMarks: 0, explanation: "" };
+        await syncAllFirestoreCollections("Refreshing Question Bank...");
+        showToast("Quick question saved successfully!", "success");
+        navigateTo("questions");
       }
     };
 
