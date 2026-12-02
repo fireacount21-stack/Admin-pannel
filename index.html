@@ -495,6 +495,7 @@
       aiGeneratedDrafts: [],
       csvImport: {
         fileName: "",
+        rawText: "",
         headerError: "",
         rows: [],
         selectedExamId: "",
@@ -2123,6 +2124,7 @@
       const nameLower = String(file.name || "").toLowerCase();
       if (!nameLower.endsWith(".csv") && file.type && !file.type.includes("csv") && file.type !== "text/plain") {
         state.csvImport.fileName = file.name;
+        state.csvImport.rawText = "";
         state.csvImport.headerError = "Unsupported file format. Please upload a valid .csv file.";
         state.csvImport.rows = [];
         renderCurrentRoute();
@@ -2131,19 +2133,34 @@
 
       const reader = new FileReader();
       reader.onload = (ev) => {
-        const content = String(ev.target?.result ?? "");
-        const result = validateCsvRowsAndHeaders(content);
-        state.csvImport.fileName = file.name;
-        state.csvImport.headerError = result.headerError;
-        state.csvImport.rows = result.rows;
-        state.csvImport.lastReport = null;
-        renderCurrentRoute();
+        try {
+          const content = String(ev.target?.result ?? "");
+          state.csvImport.fileName = file.name;
+          // Keep the selected CSV content in app state because rendering the module
+          // replaces the file input element and browsers clear its selected file.
+          state.csvImport.rawText = content;
+          const result = validateCsvRowsAndHeaders(content);
+          state.csvImport.headerError = result.headerError || "";
+          state.csvImport.rows = Array.isArray(result.rows) ? result.rows : [];
+          state.csvImport.lastReport = null;
+          renderCurrentRoute();
+          if (state.csvImport.headerError) showToast(state.csvImport.headerError, "error");
+          else showToast(`${state.csvImport.rows.length} CSV rows checked.`, "success");
+        } catch (err) {
+          console.error("CSV validation failed:", err);
+          state.csvImport.headerError = "CSV validation failed. Please check the CSV format and try again.";
+          state.csvImport.rows = [];
+          renderCurrentRoute();
+          showToast(state.csvImport.headerError, "error");
+        }
       };
       reader.onerror = () => {
         state.csvImport.fileName = file.name;
+        state.csvImport.rawText = "";
         state.csvImport.headerError = "Unable to read CSV file or invalid encoding. Please save as UTF-8 CSV.";
         state.csvImport.rows = [];
         renderCurrentRoute();
+        showToast(state.csvImport.headerError, "error");
       };
       reader.readAsText(file, "UTF-8");
     };
@@ -2155,19 +2172,41 @@
 
     window.revalidateCsvImportRows = () => {
       const fileInput = document.getElementById("official-csv-file-input");
-      if (fileInput?.files?.[0]) {
+      const file = fileInput?.files?.[0];
+      if (file) {
         window.handleOfficialCsvFileSelected(fileInput);
         return;
       }
+
+      // The file input may have been recreated by renderCurrentRoute(). Revalidate
+      // the cached CSV text instead of depending on the browser's cleared file input.
+      const rawText = state.csvImport.rawText;
+      if (rawText) {
+        try {
+          const result = validateCsvRowsAndHeaders(rawText);
+          state.csvImport.headerError = result.headerError || "";
+          state.csvImport.rows = Array.isArray(result.rows) ? result.rows : [];
+          state.csvImport.lastReport = null;
+          renderCurrentRoute();
+          if (state.csvImport.headerError) showToast(state.csvImport.headerError, "error");
+          else showToast(`${state.csvImport.rows.length} CSV rows validated successfully.`, "success");
+        } catch (err) {
+          console.error("CSV revalidation failed:", err);
+          showToast("Could not validate this CSV. Please reselect the file.", "error");
+        }
+        return;
+      }
+
       if (!state.csvImport.rows.length) {
-        return showToast("Select a CSV file first to validate.", "warning");
+        return showToast("Please choose a CSV file first. The selected file could not be retained; choose it again and validation will run automatically.", "warning");
       }
       renderCurrentRoute();
-      showToast("Validation refreshed.", "info");
+      showToast("Validation refreshed.", "success");
     };
 
     window.cancelCsvImportWorkflow = () => {
       state.csvImport.fileName = "";
+      state.csvImport.rawText = "";
       state.csvImport.targetExaminationName = "";
       state.csvImport.selectedClass = "";
       state.csvImport.headerError = "";
