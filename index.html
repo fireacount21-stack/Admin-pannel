@@ -1690,6 +1690,7 @@
       const iTitle = idxOf(["title", "question_title"]);
       const iText = idxOf(["question", "questiontext", "question_text", "text"]);
       const iType = idxOf(["type", "questiontype", "question_type"]);
+      const iClass = idxOf(["class", "classname", "class_name"]);
       const iSub = idxOf(["subject", "subjectname", "subject_name"]);
       const iChap = idxOf(["chapter", "chaptername", "chapter_name"]);
       const iTopic = idxOf(["topic", "topicname", "topic_name"]);
@@ -1743,6 +1744,7 @@
           title: (iTitle !== -1 && (row[iTitle] || "").trim()) || qText.slice(0, 60),
           questionText: qText,
           questionType: qType,
+          className: (iClass !== -1 ? (row[iClass] || "").trim() : "") || "",
           subjectName: (iSub !== -1 ? (row[iSub] || "").trim() : "") || "General",
           chapterName: (iChap !== -1 ? (row[iChap] || "").trim() : "") || "",
           topicName: (iTopic !== -1 ? (row[iTopic] || "").trim() : "") || "",
@@ -1820,33 +1822,40 @@
     window.importParsedCsvQuestionsToFirestore = async () => {
       const list = Array.isArray(window.__pendingCsvQuestions) ? window.__pendingCsvQuestions : [];
       if (!list.length) return showToast("No valid CSV questions to import.", "warning");
-      if (state.isImportingCsvQuestions) return;
+      if (state.isImportingCsvQuestions || busyLocks.has("importParsedCsvQuestions")) return;
 
       state.isImportingCsvQuestions = true;
+      busyLocks.add("importParsedCsvQuestions");
       const btn = document.getElementById("csv-import-confirm-btn");
       if (btn) {
         btn.disabled = true;
         btn.textContent = "Creating questions...";
       }
       try {
-        let created = 0;
-        for (const q of list) {
-          await addDoc(collection(db, "questions"), {
-            ...q,
-            createdBy: state.user?.uid || "admin",
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp()
-          });
-          created++;
-        }
-        window.__pendingCsvQuestions = [];
-        closeModal();
-        showToast(`${created} question(s) created from CSV!`, "success");
-        if (state.route === "questions") renderAdminRoute();
-      } catch (err) {
-        showToast("CSV import error: " + (err?.message || "Unknown error"), "danger");
+        await runFirebaseOperation(async () => {
+          let created = 0;
+          for (const q of list) {
+            await addDoc(collection(db, "questions"), {
+              ...q,
+              createdBy: state.user?.uid || "admin",
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp()
+            });
+            created++;
+          }
+          await logAdminAction("IMPORT_CSV_QUESTIONS", "QUESTIONS", `${created}_ITEMS`);
+          window.__pendingCsvQuestions = [];
+          closeModal();
+          await syncAllFirestoreCollections("Refreshing Question Bank...");
+          if (state.currentRoute === "questions" || state.currentRoute === "exams-create") renderCurrentRoute();
+          showToast(`${created} question(s) imported to Question Bank!`, "success");
+        }, {
+          title: "Importing CSV Questions",
+          message: "Saving parsed questions to Firestore Question Bank..."
+        });
       } finally {
         state.isImportingCsvQuestions = false;
+        busyLocks.delete("importParsedCsvQuestions");
         if (btn) {
           btn.disabled = false;
           btn.textContent = "Create Questions Now";
@@ -4332,6 +4341,54 @@
         renderCurrentRoute();
       }, { title: "Verifying Certificate", message: "Checking Firestore Certificate Record..." });
     };
+
+    function renderCertificatesModule(vp) {
+      const cb = state.certBuilder;
+      const certs = state.collections.certificates || [];
+      const students = (state.collections.users || []).filter((u) => u.role === "STUDENT");
+      const activeTab = state.certTab || "create";
+
+      const subTabs = [
+        { id: "create", label: "1. Generate Certificate" },
+        { id: "issued", label: `2. Issued Certificates (${certs.length})` },
+        { id: "templates", label: "3. Templates" },
+        { id: "verify", label: "4. Verify ID" },
+        { id: "settings", label: "5. Signatory & Seal" }
+      ];
+
+      vp.innerHTML = `
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 class="text-2xl font-extrabold">Certificate Management</h1>
+            <p class="text-xs text-[#64748B]">Generate certificates, preview, download A4 Landscape PDF, print, and verify Certificate IDs.</p>
+          </div>
+          <button type="button" onclick="syncAllFirestoreCollections('Fetching Certificates...').then(renderCurrentRoute)" class="px-4 py-2 rounded-xl border text-xs font-bold cursor-pointer">Sync Firestore</button>
+        </div>
+
+        <div class="flex flex-wrap gap-2">
+          ${subTabs.map((t) => `
+            <button type="button" onclick="state.certTab='${t.id}'; renderCurrentRoute()" class="px-3.5 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
+              activeTab === t.id
+                ? "bg-[#101B32] text-white dark:bg-[#2563EB] shadow"
+                : "bg-white dark:bg-[#101B32] border border-[#E2E8F0] dark:border-slate-800 text-[#64748B]"
+            }">${t.label}</button>
+          `).join("")}
+        </div>
+
+        ${activeTab === "create" ? renderCertCreateTab(cb, students)
+          : activeTab === "issued" ? renderCertIssuedTab(certs)
+          : activeTab === "templates" ? renderCertTemplatesTab()
+          : activeTab === "verify" ? renderCertVerifyTab()
+          : renderCertSettingsTab()
+        }
+      `;
+
+      if (activeTab === "create") {
+        hydrateCertificateQrCodes([cb.certificateId]);
+      } else if (activeTab === "issued") {
+        hydrateCertificateQrCodes(certs.slice(0, 8).map((c) => c.certificateId || c.id));
+      }
+    }
 
     function renderLevelsAndBadgesAdminModule(vp) {
       const s = state.collections.settings || {};
