@@ -422,7 +422,6 @@
         announcements: [],
         notifications: [],
         certificates: [],
-        topper_leaderboards: [],
         admin_logs: [],
         settings: {
           websiteName: "EXAMORA",
@@ -489,8 +488,6 @@
       },
       verifyCertIdInput: "",
       verifyCertResult: null,
-      topperSelectedExamId: "",
-      topperExtendHours: 24,
       aiGeneratedDrafts: []
     };
 
@@ -504,11 +501,8 @@
       { id: "subjects", label: "Subjects & Chapters", path: "/admin/subjects", icon: "book-open" },
       { id: "exams", label: "Exam Management", path: "/admin/exams", icon: "clipboard-list" },
       { id: "exams-create", label: "Create Exam Builder", path: "/admin/exams/create", icon: "file-check-2" },
-      { id: "exam-scheduling", label: "Exam Scheduling", path: "/admin/exam-scheduling", icon: "calendar-clock" },
-      { id: "exam-attendance", label: "Exam Attendance", path: "/admin/exam-attendance", icon: "user-check" },
       { id: "live-monitoring", label: "Live Exam Monitoring", path: "/admin/live-monitoring", icon: "activity" },
-      { id: "results", label: "Result Management", path: "/admin/results", icon: "award" },
-      { id: "topper-leaderboard", label: "Topper Leaderboard", path: "/admin/topper-leaderboard", icon: "crown" },
+      { id: "results", label: "Results & Analytics", path: "/admin/results", icon: "award" },
       { id: "materials", label: "Study Materials", path: "/admin/materials", icon: "folder-open" },
       { id: "notifications", label: "Notifications", path: "/admin/notifications", icon: "megaphone" },
       { id: "certificates", label: "Certificates", path: "/admin/certificates", icon: "badge-check" },
@@ -673,14 +667,12 @@
       if (currentStatus === "Cancelled" || currentStatus === "Draft") {
         return currentStatus;
       }
+      const startMs = parseScheduleDateTimeMs(exam?.startDate, exam?.startTime);
       const endMs = parseScheduleDateTimeMs(exam?.endDate, exam?.endTime);
+
       if (endMs !== null && nowMs >= endMs) {
         return "Completed";
       }
-      if (currentStatus === "Published") {
-        return "Published";
-      }
-      const startMs = parseScheduleDateTimeMs(exam?.startDate, exam?.startTime);
       if (startMs !== null && nowMs >= startMs) {
         return "Active";
       }
@@ -724,7 +716,7 @@
         const colNames = [
           "users", "subjects", "chapters", "topics", "questions",
           "exams", "exam_attempts", "results", "study_materials",
-          "announcements", "notifications", "certificates", "topper_leaderboards", "admin_logs"
+          "announcements", "notifications", "certificates", "admin_logs"
         ];
 
         await Promise.all(
@@ -881,11 +873,8 @@
         case "subjects": renderSubjectsChaptersModule(vp); break;
         case "exams": renderExamsModule(vp); break;
         case "exams-create": renderExamBuilderModule(vp); break;
-        case "exam-scheduling": renderExamSchedulingModule(vp); break;
-        case "exam-attendance": renderExamAttendanceModule(vp); break;
         case "live-monitoring": renderLiveMonitoringModule(vp); break;
         case "results": renderResultsModule(vp); break;
-        case "topper-leaderboard": renderTopperLeaderboardModule(vp); break;
         case "materials": renderStudyMaterialsModule(vp); break;
         case "notifications": renderNotificationsModule(vp); break;
         case "certificates": renderCertificatesModule(vp); break;
@@ -1556,6 +1545,9 @@
             <p class="text-xs text-[#64748B]">Workflow: Draft → Pending Review → Approved → Published</p>
           </div>
           <div class="flex gap-2">
+            <button type="button" onclick="openCsvQuestionUploadModal()" class="px-4 py-2 rounded-xl bg-[#16A36A] hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 shadow cursor-pointer">
+              <i data-lucide="upload" class="w-4 h-4"></i> Upload CSV &amp; Create Questions
+            </button>
             <button type="button" onclick="navigateTo('ai-generator')" class="px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer">
               <i data-lucide="sparkles" class="w-4 h-4"></i> AI Generator
             </button>
@@ -1647,6 +1639,221 @@
     // -------------------------------------------------------------------------
     // FIXED 4-STEP QUESTION CREATION WIZARD
     // -------------------------------------------------------------------------
+    function parseCsvRow(line) {
+      const cells = [];
+      let cur = "";
+      let inQuotes = false;
+      for (let i = 0; i < line.length; i++) {
+        const ch = line[i];
+        const next = line[i + 1];
+        if (inQuotes) {
+          if (ch === '"' && next === '"') {
+            cur += '"';
+            i++;
+          } else if (ch === '"') {
+            inQuotes = false;
+          } else {
+            cur += ch;
+          }
+        } else {
+          if (ch === '"') {
+            inQuotes = true;
+          } else if (ch === ",") {
+            cells.push(cur.trim());
+            cur = "";
+          } else {
+            cur += ch;
+          }
+        }
+      }
+      cells.push(cur.trim());
+      return cells;
+    }
+
+    function parseQuestionsFromCsvText(csvText) {
+      const normalized = String(csvText || "").replace(/\r\n/g, "\n").replace(/\r/g, "\n").trim();
+      if (!normalized) return { questions: [], errors: ["CSV file is empty."] };
+      const lines = normalized.split("\n").filter((l) => l.trim() !== "");
+      if (lines.length < 2) {
+        return { questions: [], errors: ["CSV must have a header row and at least one question row."] };
+      }
+
+      const headers = parseCsvRow(lines[0]).map((h) => h.trim().toLowerCase().replace(/[^a-z0-9_]/g, ""));
+      const idxOf = (names) => {
+        for (const n of names) {
+          const i = headers.indexOf(n);
+          if (i !== -1) return i;
+        }
+        return -1;
+      };
+
+      const iTitle = idxOf(["title", "question_title"]);
+      const iText = idxOf(["question", "questiontext", "question_text", "text"]);
+      const iType = idxOf(["type", "questiontype", "question_type"]);
+      const iSub = idxOf(["subject", "subjectname", "subject_name"]);
+      const iChap = idxOf(["chapter", "chaptername", "chapter_name"]);
+      const iTopic = idxOf(["topic", "topicname", "topic_name"]);
+      const iDiff = idxOf(["difficulty", "level"]);
+      const iMarks = idxOf(["marks", "mark"]);
+      const iNeg = idxOf(["negativemarks", "negative_marks", "negative"]);
+      const iOptA = idxOf(["optiona", "option_a", "opt1", "a"]);
+      const iOptB = idxOf(["optionb", "option_b", "opt2", "b"]);
+      const iOptC = idxOf(["optionc", "option_c", "opt3", "c"]);
+      const iOptD = idxOf(["optiond", "option_d", "opt4", "d"]);
+      const iAns = idxOf(["correctanswer", "correct_answer", "answer", "correct"]);
+      const iExp = idxOf(["explanation", "explain"]);
+
+      if (iText === -1) {
+        return {
+          questions: [],
+          errors: ["Missing required column 'question' / 'questionText' in CSV header."]
+        };
+      }
+
+      const parsed = [];
+      const errors = [];
+
+      for (let r = 1; r < lines.length; r++) {
+        const row = parseCsvRow(lines[r]);
+        if (row.every((c) => !c)) continue;
+        const qText = (row[iText] || "").trim();
+        if (!qText) {
+          errors.push(`Row ${r + 1}: question text is missing.`);
+          continue;
+        }
+
+        const opts = [iOptA, iOptB, iOptC, iOptD]
+          .map((idx) => (idx !== -1 ? (row[idx] || "").trim() : ""))
+          .filter(Boolean);
+
+        let qType = (iType !== -1 ? (row[iType] || "").trim() : "");
+        if (!qType) {
+          qType = opts.length ? "Single Choice MCQ" : "Short Answer";
+        }
+
+        const rawAns = (iAns !== -1 ? (row[iAns] || "").trim() : "");
+        let resolvedAns = rawAns;
+        if (["a", "b", "c", "d"].includes(rawAns.toLowerCase())) {
+          const letterMap = { a: 0, b: 1, c: 2, d: 3 };
+          const picked = opts[letterMap[rawAns.toLowerCase()]];
+          if (picked) resolvedAns = picked;
+        }
+
+        parsed.push({
+          title: (iTitle !== -1 && (row[iTitle] || "").trim()) || qText.slice(0, 60),
+          questionText: qText,
+          questionType: qType,
+          subjectName: (iSub !== -1 ? (row[iSub] || "").trim() : "") || "General",
+          chapterName: (iChap !== -1 ? (row[iChap] || "").trim() : "") || "",
+          topicName: (iTopic !== -1 ? (row[iTopic] || "").trim() : "") || "",
+          difficulty: (iDiff !== -1 ? (row[iDiff] || "").trim() : "") || "Medium",
+          marks: Number(iMarks !== -1 && row[iMarks] ? row[iMarks] : 1) || 1,
+          negativeMarks: Number(iNeg !== -1 && row[iNeg] ? row[iNeg] : 0) || 0,
+          options: opts,
+          correctAnswer: resolvedAns,
+          explanation: (iExp !== -1 ? (row[iExp] || "").trim() : "") || "",
+          status: "Published"
+        });
+      }
+
+      return { questions: parsed, errors };
+    }
+
+    window.downloadSampleQuestionCsv = () => {
+      const sample = [
+        "title,question,questionType,subjectName,chapterName,topicName,difficulty,marks,negativeMarks,optionA,optionB,optionC,optionD,correctAnswer,explanation",
+        '"Newton Second Law","What is the SI unit of force?","Single Choice MCQ","Physics","Laws of Motion","Force","Easy",1,0.25,"Joule","Newton","Pascal","Watt","Newton","Force is measured in Newtons (N)."'
+      ].join("\n");
+      downloadCSV("examora_questions_sample.csv", sample.split("\n").map((line) => parseCsvRow(line)));
+    };
+
+    window.openCsvQuestionUploadModal = () => {
+      openModal(
+        "Upload CSV to Create Questions Instantly",
+        `<div class="space-y-4 text-xs">
+          <p class="text-[#64748B]">
+            Select a <strong>.csv</strong> file containing questions. Rows will be parsed immediately and saved to the EXAMORA Question Bank.
+          </p>
+          <div class="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-[#F4F7FC] dark:bg-slate-900 border dark:border-slate-800">
+            <span class="font-semibold">Need a template?</span>
+            <button type="button" onclick="downloadSampleQuestionCsv()" class="px-3 py-1.5 rounded-lg bg-[#2563EB] text-white font-bold cursor-pointer">Download Sample CSV</button>
+          </div>
+          <div>
+            <label class="font-bold block mb-1">Choose Question CSV File *</label>
+            <input id="csv-question-file-input" type="file" accept=".csv,text/csv" onchange="handleCsvQuestionFilePreview(this)" class="w-full p-2.5 rounded-xl border bg-white dark:bg-slate-900 dark:border-slate-700" />
+          </div>
+          <div id="csv-question-preview-box" class="hidden p-3.5 rounded-xl bg-[#F4F7FC] dark:bg-slate-900 border dark:border-slate-800 space-y-2 max-h-60 overflow-y-auto"></div>
+        </div>`,
+        `<button type="button" onclick="closeModal()" class="px-4 py-2 rounded-lg border text-xs font-semibold cursor-pointer">Cancel</button>
+         <button id="csv-import-confirm-btn" type="button" disabled onclick="importParsedCsvQuestionsToFirestore()" class="px-5 py-2 rounded-lg bg-[#16A36A] disabled:opacity-40 text-white text-xs font-bold cursor-pointer">Create Questions Now</button>`
+      );
+    };
+
+    window.__pendingCsvQuestions = [];
+
+    window.handleCsvQuestionFilePreview = (inputEl) => {
+      const file = inputEl?.files?.[0];
+      const box = document.getElementById("csv-question-preview-box");
+      const btn = document.getElementById("csv-import-confirm-btn");
+      if (!file || !box) return;
+
+      const reader = new FileReader();
+      reader.onload = (ev) => {
+        const text = String(ev.target?.result || "");
+        const { questions, errors } = parseQuestionsFromCsvText(text);
+        window.__pendingCsvQuestions = questions;
+        box.classList.remove("hidden");
+
+        let html = `<div class="font-bold text-[#2563EB]">Ready to create: ${questions.length} question(s)</div>`;
+        if (errors.length) {
+          html += `<div class="text-[#DC4545] font-semibold space-y-0.5">${errors.map((e) => `<div>• ${escapeHtml(e)}</div>`).join("")}</div>`;
+        }
+        if (questions.length) {
+          html += `<ul class="list-disc pl-4 space-y-1 text-[#1E293B] dark:text-slate-200">${questions.slice(0, 8).map((q, i) => `<li><strong>Q${i + 1}:</strong> ${escapeHtml(q.questionText)} <span class="text-[#16A36A]">[Ans: ${escapeHtml(q.correctAnswer || "-")}]</span></li>`).join("")}${questions.length > 8 ? `<li>...and ${questions.length - 8} more</li>` : ""}</ul>`;
+        }
+        box.innerHTML = html;
+        if (btn) btn.disabled = questions.length === 0;
+      };
+      reader.readAsText(file);
+    };
+
+    window.importParsedCsvQuestionsToFirestore = async () => {
+      const list = Array.isArray(window.__pendingCsvQuestions) ? window.__pendingCsvQuestions : [];
+      if (!list.length) return showToast("No valid CSV questions to import.", "warning");
+      if (state.isImportingCsvQuestions) return;
+
+      state.isImportingCsvQuestions = true;
+      const btn = document.getElementById("csv-import-confirm-btn");
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = "Creating questions...";
+      }
+      try {
+        let created = 0;
+        for (const q of list) {
+          await addDoc(collection(db, "questions"), {
+            ...q,
+            createdBy: state.user?.uid || "admin",
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp()
+          });
+          created++;
+        }
+        window.__pendingCsvQuestions = [];
+        closeModal();
+        showToast(`${created} question(s) created from CSV!`, "success");
+        if (state.route === "questions") renderAdminRoute();
+      } catch (err) {
+        showToast("CSV import error: " + (err?.message || "Unknown error"), "danger");
+      } finally {
+        state.isImportingCsvQuestions = false;
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = "Create Questions Now";
+        }
+      }
+    };
+
     function renderCreateQuestion4StepModule(vp) {
       const qTypes = [
         "Single Correct MCQ", "Multiple Correct MCQ", "True / False", "Fill in the Blanks",
@@ -2005,474 +2212,6 @@
     // -------------------------------------------------------------------------
     // MODULE 8 & 9: EXAMS & EXAM BUILDER
     // -------------------------------------------------------------------------
-    // =========================================================================
-    // ATTENDANCE, RESULT CALCULATION, TOP 3 LEADERBOARD & 24-HR EXPIRY ENGINE
-    // =========================================================================
-    function isValidStartedAttempt(attempt) {
-      if (!attempt) return false;
-      const st = String(attempt.status || "").trim();
-      return Boolean(attempt.startedAtEpoch || attempt.startedAt || ["Attempting", "Submitted", "Completed"].includes(st));
-    }
-
-    function computeAttendanceAndResultRecord(exam, studentUser, attemptObj, existingResultObj = null) {
-      const clsNorm = normalizeClass1To12(exam?.className || studentUser?.className || "") || (exam?.className || studentUser?.className || "-");
-      const totalMarks = Number(exam?.totalMarks || existingResultObj?.totalMarks || 0);
-      const studentName = studentUser?.name || studentUser?.fullName || attemptObj?.studentName || existingResultObj?.studentName || "Student";
-      const rollOrId = studentUser?.rollNumber || studentUser?.studentId || attemptObj?.studentId || existingResultObj?.rollNumber || existingResultObj?.studentId || studentUser?.id || "-";
-      const studentId = studentUser?.studentId || studentUser?.id || attemptObj?.studentId || existingResultObj?.studentId || "-";
-      const studentUid = studentUser?.uid || attemptObj?.studentUid || existingResultObj?.studentUid || "";
-
-      const hasStarted = isValidStartedAttempt(attemptObj) || Boolean(existingResultObj && existingResultObj.attendanceStatus && existingResultObj.attendanceStatus !== "ABSENT");
-
-      if (!hasStarted) {
-        return {
-          examId: exam?.id || existingResultObj?.examId || "",
-          classId: clsNorm,
-          className: clsNorm,
-          examName: exam?.title || existingResultObj?.examName || "Examination",
-          studentUid,
-          studentId,
-          studentName,
-          rollNumber: rollOrId,
-          attemptId: "",
-          attendanceStatus: "ABSENT",
-          obtainedMarks: null,
-          totalMarks,
-          percentage: null,
-          percentageDisplay: "N/A",
-          obtainedDisplay: "No Marks (ABSENT)",
-          resultStatus: "ABSENT",
-          eligibleForTopper: false
-        };
-      }
-
-      const rawAnswers = attemptObj?.answers && typeof attemptObj.answers === "object" ? attemptObj.answers : null;
-      const answeredCount = rawAnswers
-        ? Object.values(rawAnswers).filter((v) => Array.isArray(v) ? v.length > 0 : String(v ?? "").trim().length > 0).length
-        : 0;
-
-      // If attempt exists with zero answers and no pre-calculated marks, it is PRESENT with 0 marks
-      if (rawAnswers && answeredCount === 0 && existingResultObj?.obtainedMarks === undefined) {
-        return {
-          examId: exam?.id || existingResultObj?.examId || "",
-          classId: clsNorm,
-          className: clsNorm,
-          examName: exam?.title || existingResultObj?.examName || "Examination",
-          studentUid,
-          studentId,
-          studentName,
-          rollNumber: rollOrId,
-          attemptId: attemptObj?.id || "",
-          attendanceStatus: "PRESENT",
-          obtainedMarks: 0,
-          totalMarks,
-          percentage: 0,
-          percentageDisplay: "0%",
-          obtainedDisplay: "0",
-          resultStatus: "FAIL",
-          eligibleForTopper: true
-        };
-      }
-
-      let obtained = 0;
-      if (rawAnswers && answeredCount > 0 && Array.isArray(exam?.questionIds) && exam.questionIds.length) {
-        const qMap = new Map((state.collections.questions || []).map((q) => [q.id, q]));
-        exam.questionIds.forEach((qid) => {
-          const qObj = qMap.get(qid);
-          const ans = rawAnswers[qid];
-          if (!ans || (Array.isArray(ans) && ans.length === 0) || String(ans).trim() === "") {
-            return; // Empty answer => 0 marks (never treated as correct)
-          }
-          const qMarks = Number(qObj?.marks ?? exam?.marksPerQuestion ?? 1);
-          const qNeg = Number(qObj?.negativeMarks ?? exam?.negativeMarking ?? 0);
-          const normAns = Array.isArray(ans) ? ans.map((x) => String(x).trim().toLowerCase()).sort().join(",") : String(ans).trim().toLowerCase();
-          const normKey = String(qObj?.correctAnswer ?? "").trim().toLowerCase();
-          if (normKey && normAns === normKey) {
-            obtained += qMarks;
-          } else {
-            obtained -= qNeg;
-          }
-        });
-        obtained = Math.max(0, Number(obtained.toFixed(2)));
-      } else if (existingResultObj && existingResultObj.obtainedMarks !== undefined && existingResultObj.obtainedMarks !== null) {
-        obtained = Math.max(0, Number(existingResultObj.obtainedMarks));
-      } else {
-        obtained = 0;
-      }
-
-      const pct = totalMarks > 0 ? Number(((obtained / totalMarks) * 100).toFixed(1)) : 0;
-      const passThreshold = Number(state.collections.settings?.passingPercentage ?? 40);
-      const resultStatus = pct >= passThreshold ? "PASS" : "FAIL";
-
-      return {
-        examId: exam?.id || existingResultObj?.examId || "",
-        classId: clsNorm,
-        className: clsNorm,
-        examName: exam?.title || existingResultObj?.examName || "Examination",
-        studentUid,
-        studentId,
-        studentName,
-        rollNumber: rollOrId,
-        attemptId: attemptObj?.id || existingResultObj?.attemptId || "",
-        attendanceStatus: "PRESENT",
-        obtainedMarks: obtained,
-        totalMarks,
-        percentage: pct,
-        percentageDisplay: `${pct}%`,
-        obtainedDisplay: String(obtained),
-        resultStatus,
-        eligibleForTopper: true
-      };
-    }
-
-    function buildExamAttendanceRows(exam) {
-      const clsNorm = normalizeClass1To12(exam?.className) || (exam?.className || "");
-      const classStudents = (state.collections.users || []).filter((u) => {
-        if (u.role !== "STUDENT") return false;
-        if (!clsNorm) return true;
-        return normalizeClass1To12(u.className) === clsNorm;
-      });
-      const examAttempts = (state.collections.exam_attempts || []).filter((a) => a.examId === exam?.id);
-      const examResults = (state.collections.results || []).filter((r) => r.examId === exam?.id);
-
-      return classStudents.map((stu) => {
-        const att = examAttempts.find((a) => (a.studentUid && a.studentUid === (stu.uid || stu.id)) || (a.studentId && a.studentId === stu.studentId));
-        const res = examResults.find((r) => (r.studentUid && r.studentUid === (stu.uid || stu.id)) || (r.studentId && r.studentId === stu.studentId));
-        return computeAttendanceAndResultRecord(exam, stu, att, res);
-      });
-    }
-
-    // Tie-breaking policy: Currently no custom tie-breaking rule is configured in Admin settings/database;
-    // marks & percentage sort primary order, and equal scores are flagged transparently to Admin.
-    function computeClassTop3ForExam(exam) {
-      const rows = buildExamAttendanceRows(exam).filter((r) => r.attendanceStatus === "PRESENT" && r.eligibleForTopper && typeof r.obtainedMarks === "number");
-      const sorted = [...rows].sort((a, b) => {
-        if (Number(b.obtainedMarks) !== Number(a.obtainedMarks)) return Number(b.obtainedMarks) - Number(a.obtainedMarks);
-        return Number(b.percentage || 0) - Number(a.percentage || 0);
-      });
-
-      const top3 = sorted.slice(0, 3).map((item, idx) => ({
-        ...item,
-        rank: idx + 1
-      }));
-
-      const hasEqualMarksInTopPool = sorted.length > 1 && sorted.some((curr, i) => i > 0 && Number(curr.obtainedMarks) === Number(sorted[i - 1].obtainedMarks));
-      return { top3, hasEqualMarksInTopPool };
-    }
-
-    function isTopperLeaderboardCurrentlyVisible(lbDoc, nowMs = Date.now()) {
-      if (!lbDoc) return false;
-      if (lbDoc.topperPublishStatus !== "PUBLISHED") return false;
-      const expMs = Number(lbDoc.expiresAtMs || 0);
-      if (!expMs || nowMs >= expMs) return false;
-      return true;
-    }
-
-    window.processExamAttendanceAndCalculateResults = async (examId) => {
-      if (busyLocks.has("calcRes_" + examId)) return;
-      const exam = (state.collections.exams || []).find((e) => e.id === examId);
-      if (!exam) return;
-
-      busyLocks.add("calcRes_" + examId);
-      try {
-        await runFirebaseOperation(async () => {
-          const rows = buildExamAttendanceRows(exam);
-          const existingResults = (state.collections.results || []).filter((r) => r.examId === examId);
-
-          for (const row of rows) {
-            const matchExisting = existingResults.find(
-              (er) => (row.studentUid && er.studentUid === row.studentUid) || (row.studentId && er.studentId === row.studentId)
-            );
-            // Do not overwrite already published results automatically without explicit Admin edit/republish
-            if (matchExisting && matchExisting.published === true) continue;
-
-            const payload = {
-              examId: row.examId,
-              classId: row.classId,
-              className: row.className,
-              examName: row.examName,
-              studentUid: row.studentUid,
-              studentId: row.studentId,
-              studentName: row.studentName,
-              rollNumber: row.rollNumber,
-              attemptId: row.attemptId,
-              attendanceStatus: row.attendanceStatus,
-              obtainedMarks: row.obtainedMarks,
-              totalMarks: row.totalMarks,
-              percentage: row.percentage,
-              resultStatus: row.resultStatus,
-              updatedAt: serverTimestamp()
-            };
-
-            if (matchExisting) {
-              await updateDoc(doc(db, "results", matchExisting.id), payload);
-            } else {
-              await addDoc(collection(db, "results"), {
-                ...payload,
-                published: false,
-                createdAt: serverTimestamp()
-              });
-            }
-          }
-
-          await logAdminAction("CALCULATE_EXAM_RESULTS", "RESULTS", examId);
-          await syncAllFirestoreCollections("Refreshing Calculated Results...");
-          renderCurrentRoute();
-          showToast(`Calculated attendance & results for ${exam.title}.`, "success");
-        }, { title: "Calculating Results", message: "Processing attempts, ABSENT & PRESENT marks..." });
-      } finally {
-        busyLocks.delete("calcRes_" + examId);
-      }
-    };
-
-    function renderExamSchedulingModule(vp) {
-      const exams = state.collections.exams || [];
-      vp.innerHTML = `
-        <div class="flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <h1 class="text-2xl font-extrabold">Exam Scheduling &amp; Lifecycle Control</h1>
-            <p class="text-xs text-[#64748B]">Timestamp-based scheduling (Scheduled → Active → Completed) • Reschedule invalidates old window • Cancelled exams stay Cancelled.</p>
-          </div>
-          <div class="flex gap-2">
-            <button type="button" onclick="syncAllFirestoreCollections('Evaluating Exam Schedules...').then(renderCurrentRoute)" class="px-4 py-2 rounded-xl border font-bold text-xs cursor-pointer">Evaluate Schedules Now</button>
-            <button type="button" onclick="startNewExamBuilder()" class="px-4 py-2 rounded-xl bg-[#2563EB] text-white font-bold text-xs cursor-pointer">+ Schedule New Exam</button>
-          </div>
-        </div>
-
-        <div class="bg-white dark:bg-[#101B32] border border-[#E2E8F0] dark:border-slate-800 rounded-2xl p-5 shadow-sm overflow-x-auto">
-          <table class="w-full text-left text-xs">
-            <thead>
-              <tr class="border-b dark:border-slate-800 text-[#64748B] uppercase">
-                <th class="py-3 px-3">Class</th>
-                <th class="py-3 px-3">Exam</th>
-                <th class="py-3 px-3">Date &amp; Time Window</th>
-                <th class="py-3 px-3">Duration</th>
-                <th class="py-3 px-3">Status</th>
-                <th class="py-3 px-3 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody class="divide-y dark:divide-slate-800">
-              ${exams.length ? exams.map((e) => {
-                const eff = evaluateScheduledExamStatus(e, Date.now());
-                return `
-                  <tr>
-                    <td class="py-3 px-3 font-bold text-[#2563EB]">${escapeHtml(normalizeClass1To12(e.className) || e.className || "-")}</td>
-                    <td class="py-3 px-3 font-bold">${escapeHtml(e.title || "-")}</td>
-                    <td class="py-3 px-3 font-mono text-[11px]">${escapeHtml(e.startDate || "-")} • ${escapeHtml(e.startTime || "-")} to ${escapeHtml(e.endTime || "-")}</td>
-                    <td class="py-3 px-3">${Number(e.durationMinutes || 0)} mins</td>
-                    <td class="py-3 px-3">${statusBadge(eff)}</td>
-                    <td class="py-3 px-3 text-right space-x-1">
-                      <button type="button" onclick="openExamForEditOrReschedule('${e.id}')" class="px-2.5 py-1 rounded bg-[#2563EB]/15 text-[#2563EB] font-bold cursor-pointer">Reschedule</button>
-                      ${eff !== "Cancelled" ? `<button type="button" onclick="updateExamStatus('${e.id}', 'Cancelled')" class="px-2.5 py-1 rounded bg-[#DC4545]/15 text-[#DC4545] font-bold cursor-pointer">Cancel</button>` : ""}
-                    </td>
-                  </tr>
-                `;
-              }).join("") : `<tr><td colspan="6" class="py-8 text-center text-[#64748B]">No scheduled exams yet.</td></tr>`}
-            </tbody>
-          </table>
-        </div>
-      `;
-    }
-
-    function renderExamAttendanceModule(vp) {
-      const exams = state.collections.exams || [];
-      const selectedId = state.topperSelectedExamId || exams[0]?.id || "";
-      const activeExam = exams.find((e) => e.id === selectedId) || null;
-      const rows = activeExam ? buildExamAttendanceRows(activeExam) : [];
-
-      vp.innerHTML = `
-        <div class="flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <h1 class="text-2xl font-extrabold">Exam Attendance &amp; Absent System</h1>
-            <p class="text-xs text-[#64748B]">ABSENT (no valid attempt → No marks, N/A %, excluded from Topper/Merit) vs PRESENT (0 marks if unanswered, real marks if answered).</p>
-          </div>
-          <div class="flex flex-wrap gap-2 text-xs">
-            <select onchange="state.topperSelectedExamId=this.value; renderCurrentRoute()" class="px-3.5 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700 font-bold">
-              ${exams.map((e) => `<option value="${e.id}" ${e.id === selectedId ? "selected" : ""}>${escapeHtml(normalizeClass1To12(e.className) || "")} — ${escapeHtml(e.title || "")}</option>`).join("")}
-            </select>
-            ${activeExam ? `<button type="button" onclick="processExamAttendanceAndCalculateResults('${activeExam.id}')" class="px-4 py-2 rounded-xl bg-[#16A36A] text-white font-bold cursor-pointer">Calculate &amp; Sync Results</button>` : ""}
-          </div>
-        </div>
-
-        <div class="bg-white dark:bg-[#101B32] border border-[#E2E8F0] dark:border-slate-800 rounded-2xl p-5 shadow-sm overflow-x-auto">
-          <table class="w-full text-left text-xs">
-            <thead>
-              <tr class="border-b dark:border-slate-800 text-[#64748B] uppercase">
-                <th class="py-3 px-3">Student Name</th>
-                <th class="py-3 px-3">Roll / ID</th>
-                <th class="py-3 px-3">Class</th>
-                <th class="py-3 px-3">Attendance</th>
-                <th class="py-3 px-3">Obtained / Total</th>
-                <th class="py-3 px-3">Percentage</th>
-                <th class="py-3 px-3">Status</th>
-              </tr>
-            </thead>
-            <tbody class="divide-y dark:divide-slate-800">
-              ${rows.length ? rows.map((r) => `
-                <tr>
-                  <td class="py-3 px-3 font-bold">${escapeHtml(r.studentName)}</td>
-                  <td class="py-3 px-3 font-mono">${escapeHtml(r.rollNumber)}</td>
-                  <td class="py-3 px-3">${escapeHtml(r.className)}</td>
-                  <td class="py-3 px-3">${statusBadge(r.attendanceStatus)}</td>
-                  <td class="py-3 px-3 font-bold">${escapeHtml(r.obtainedDisplay)} / ${r.totalMarks}</td>
-                  <td class="py-3 px-3 font-bold">${escapeHtml(r.percentageDisplay)}</td>
-                  <td class="py-3 px-3">${statusBadge(r.resultStatus)}</td>
-                </tr>
-              `).join("") : `<tr><td colspan="7" class="py-8 text-center text-[#64748B]">Select an exam to inspect student attendance.</td></tr>`}
-            </tbody>
-          </table>
-        </div>
-      `;
-    }
-
-    function renderTopperLeaderboardModule(vp) {
-      const exams = state.collections.exams || [];
-      const selectedId = state.topperSelectedExamId || exams[0]?.id || "";
-      const activeExam = exams.find((e) => e.id === selectedId) || null;
-      const calc = activeExam ? computeClassTop3ForExam(activeExam) : { top3: [], hasEqualMarksInTopPool: false };
-      const lbDoc = activeExam ? (state.collections.topper_leaderboards || []).find((l) => l.examId === activeExam.id) : null;
-      const isVisibleNow = isTopperLeaderboardCurrentlyVisible(lbDoc, Date.now());
-      const medals = ["🥇 1st Position", "🥈 2nd Position", "🥉 3rd Position"];
-
-      vp.innerHTML = `
-        <div class="flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <h1 class="text-2xl font-extrabold">Topper Leaderboard Management (24-Hour Public Control)</h1>
-            <p class="text-xs text-[#64748B]">Class-wise Top 3 (ABSENT excluded) • Manual ON/OFF toggle • Automatic 24-hour expiry from publish timestamp.</p>
-          </div>
-          <select onchange="state.topperSelectedExamId=this.value; renderCurrentRoute()" class="px-3.5 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700 font-bold text-xs">
-            ${exams.map((e) => `<option value="${e.id}" ${e.id === selectedId ? "selected" : ""}>${escapeHtml(normalizeClass1To12(e.className) || "")} — ${escapeHtml(e.title || "")}</option>`).join("")}
-          </select>
-        </div>
-
-        ${calc.hasEqualMarksInTopPool ? `
-          <div class="p-4 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 text-xs font-bold text-[#92400E] dark:text-amber-200">
-            Tie-Breaking Notice: Equal marks detected among eligible students for this exam. No custom tie-breaking rule is configured in the database, so order is shown without arbitrary rules.
-          </div>
-        ` : ""}
-
-        <div class="bg-white dark:bg-[#101B32] border border-[#E2E8F0] dark:border-slate-800 rounded-2xl p-5 shadow-sm space-y-4 text-xs">
-          <div class="flex flex-wrap items-center justify-between gap-3 border-b dark:border-slate-800 pb-4">
-            <div class="space-y-1">
-              <div class="font-bold text-sm">
-                Public Visibility: ${statusBadge(isVisibleNow ? "Active (ON)" : "Hidden / Expired (OFF)")}
-              </div>
-              <div class="text-[#64748B]">
-                Publish Time: <strong>${lbDoc?.publishedAtStr || "Not Published"}</strong> • Expiry Time (24h): <strong>${lbDoc?.expiresAtStr || "N/A"}</strong>
-              </div>
-            </div>
-            <div class="flex flex-wrap gap-2">
-              ${activeExam ? `
-                <button type="button" onclick="publishOrRepublishTop3('${activeExam.id}', false)" class="px-4 py-2 rounded-xl bg-[#16A36A] text-white font-bold cursor-pointer">Publish Top 3 (24h)</button>
-                <button type="button" onclick="publishOrRepublishTop3('${activeExam.id}', true)" class="px-4 py-2 rounded-xl bg-[#2563EB] text-white font-bold cursor-pointer">Republish (Reset 24h)</button>
-                <button type="button" onclick="setTopperVisibilityToggle('${activeExam.id}', 'PUBLISHED')" class="px-3.5 py-2 rounded-xl border border-[#16A36A] text-[#16A36A] font-bold cursor-pointer">Enable (ON)</button>
-                <button type="button" onclick="setTopperVisibilityToggle('${activeExam.id}', 'HIDDEN')" class="px-3.5 py-2 rounded-xl border border-[#E59A23] text-[#E59A23] font-bold cursor-pointer">Disable (OFF)</button>
-                <button type="button" onclick="extendTopperVisibilityHours('${activeExam.id}')" class="px-3.5 py-2 rounded-xl border border-[#2563EB] text-[#2563EB] font-bold cursor-pointer">Extend +24h</button>
-                <button type="button" onclick="removeTopperLeaderboardDoc('${activeExam.id}')" class="px-3.5 py-2 rounded-xl bg-[#DC4545] text-white font-bold cursor-pointer">Manually Remove</button>
-              ` : ""}
-            </div>
-          </div>
-
-          <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
-            ${calc.top3.length ? calc.top3.map((t, idx) => `
-              <div class="p-4 rounded-2xl bg-[#F4F7FC] dark:bg-slate-900 border border-[#E2E8F0] dark:border-slate-800 space-y-1.5">
-                <div class="font-extrabold text-sm text-[#2563EB]">${medals[idx] || ("Rank #" + t.rank)}</div>
-                <div class="font-extrabold text-base">${escapeHtml(t.studentName)}</div>
-                <div class="text-[#64748B]">Class: <strong>${escapeHtml(t.className)}</strong> • Roll/ID: <span class="font-mono">${escapeHtml(t.rollNumber)}</span></div>
-                <div class="text-[#64748B]">Exam: <strong>${escapeHtml(t.examName)}</strong></div>
-                <div class="font-bold text-[#16A36A] pt-1">Marks: ${t.obtainedMarks} / ${t.totalMarks} (${t.percentage}%)</div>
-              </div>
-            `).join("") : `<div class="col-span-full py-8 text-center text-[#64748B]">No eligible PRESENT students available for Top 3 ranking in this exam.</div>`}
-          </div>
-        </div>
-      `;
-    }
-
-    async function upsertTopperLeaderboardSnapshot(examId, mode = "PUBLISH") {
-      if ((state.user?.email || "").trim().toLowerCase() !== SUPER_ADMIN_EMAIL) {
-        return showToast("Only authorized Super Admin can manage Topper Leaderboards.", "danger");
-      }
-      const exam = (state.collections.exams || []).find((e) => e.id === examId);
-      if (!exam) return;
-
-      const calc = computeClassTop3ForExam(exam);
-      const clsNorm = normalizeClass1To12(exam.className) || exam.className || "-";
-      const existingLb = (state.collections.topper_leaderboards || []).find((l) => l.examId === examId);
-      const nowMs = Date.now();
-
-      let publishStatus = existingLb?.topperPublishStatus || "HIDDEN";
-      let publishedAtMs = Number(existingLb?.publishedAtMs || 0);
-      let expiresAtMs = Number(existingLb?.expiresAtMs || 0);
-
-      if (mode === "PUBLISH" || mode === "REPUBLISH") {
-        publishStatus = "PUBLISHED";
-        publishedAtMs = nowMs;
-        expiresAtMs = nowMs + 24 * 60 * 60 * 1000;
-      } else if (mode === "ENABLE") {
-        publishStatus = "PUBLISHED";
-        if (!publishedAtMs) publishedAtMs = nowMs;
-        if (!expiresAtMs || expiresAtMs <= nowMs) expiresAtMs = nowMs + 24 * 60 * 60 * 1000;
-      } else if (mode === "DISABLE") {
-        publishStatus = "HIDDEN";
-      } else if (mode === "EXTEND") {
-        const baseMs = Math.max(nowMs, expiresAtMs || nowMs);
-        expiresAtMs = baseMs + 24 * 60 * 60 * 1000;
-        publishStatus = "PUBLISHED";
-        if (!publishedAtMs) publishedAtMs = nowMs;
-      }
-
-      // Privacy-safe public Topper entries (no email, phone, password, or private UID)
-      const publicTopEntries = calc.top3.map((t) => ({
-        studentName: t.studentName,
-        className: t.className,
-        rollNumber: t.rollNumber,
-        examName: t.examName,
-        obtainedMarks: t.obtainedMarks,
-        totalMarks: t.totalMarks,
-        percentage: t.percentage,
-        rank: t.rank
-      }));
-
-      const payload = {
-        examId: exam.id,
-        classId: clsNorm,
-        className: clsNorm,
-        examName: exam.title || "Examination",
-        top3: publicTopEntries,
-        topperPublishStatus: publishStatus,
-        publishedAtMs,
-        expiresAtMs,
-        publishedAtStr: publishedAtMs ? new Date(publishedAtMs).toLocaleString() : "",
-        expiresAtStr: expiresAtMs ? new Date(expiresAtMs).toLocaleString() : "",
-        updatedAt: serverTimestamp()
-      };
-
-      await runFirebaseOperation(async () => {
-        if (existingLb?.id) {
-          await updateDoc(doc(db, "topper_leaderboards", existingLb.id), payload);
-          await logAdminAction(`TOPPER_${mode}`, "TOPPER_LEADERBOARD", existingLb.id);
-        } else {
-          const ref = await addDoc(collection(db, "topper_leaderboards"), {
-            ...payload,
-            createdAt: serverTimestamp()
-          });
-          await logAdminAction(`TOPPER_${mode}`, "TOPPER_LEADERBOARD", ref.id);
-        }
-        await syncAllFirestoreCollections("Updating Topper Leaderboard...");
-        renderCurrentRoute();
-        showToast(`Topper Leaderboard updated (${mode}).`, "success");
-      }, { title: "Updating Topper List", message: "Saving Topper Visibility & 24h Window..." });
-    }
-
-    window.publishOrRepublishTop3 = (examId, isRepublish) => upsertTopperLeaderboardSnapshot(examId, isRepublish ? "REPUBLISH" : "PUBLISH");
-    window.setTopperVisibilityToggle = (examId, status) => upsertTopperLeaderboardSnapshot(examId, status === "PUBLISHED" ? "ENABLE" : "DISABLE");
-    window.extendTopperVisibilityHours = (examId) => upsertTopperLeaderboardSnapshot(examId, "EXTEND");
-    window.removeTopperLeaderboardDoc = async (examId) => {
-      const existingLb = (state.collections.topper_leaderboards || []).find((l) => l.examId === examId);
-      if (!existingLb?.id) return;
-      await deleteRecord("topper_leaderboards", existingLb.id, "TOPPER_LEADERBOARD");
-    };
-
     function renderExamsModule(vp) {
       const filterCls = normalizeClass1To12(state.examFilterClass);
       const rawExams = state.collections.exams || [];
@@ -2906,8 +2645,7 @@
 
           <div class="flex flex-wrap gap-3 pt-3 border-t border-[#E2E8F0] dark:border-slate-800">
             <button type="button" onclick="saveBuiltExam('Draft')" class="px-5 py-2.5 rounded-xl border font-bold cursor-pointer">Save Draft</button>
-            <button type="button" onclick="saveBuiltExam('Scheduled')" class="px-5 py-2.5 rounded-xl bg-[#E59A23] text-white font-bold cursor-pointer">${state.editingExamId ? "Update & Reschedule Exam" : "Schedule Exam (Auto Active/Complete)"}</button>
-            <button type="button" onclick="saveBuiltExam('Published')" class="px-5 py-2.5 rounded-xl bg-[#16A36A] text-white font-bold cursor-pointer">Instant Publish</button>
+            <button type="button" onclick="saveBuiltExam('Scheduled')" class="px-5 py-2.5 rounded-xl bg-[#16A36A] text-white font-bold cursor-pointer">${state.editingExamId ? "Update & Reschedule Exam" : "Schedule Exam (Auto Active/Complete)"}</button>
             <button type="button" onclick="saveBuiltExam('Cancelled')" class="px-5 py-2.5 rounded-xl bg-[#DC4545] text-white font-bold cursor-pointer">Cancel Exam</button>
           </div>
         </div>
@@ -2945,9 +2683,6 @@
       if (!d.durationMinutes || Number(d.durationMinutes) <= 0) {
         return "Exam Duration must be greater than 0 minutes.";
       }
-      if (targetStatus === "Published" && (!d.questionIds || d.questionIds.length === 0)) {
-        return "Please select at least 1 question before instant publishing an exam.";
-      }
       if (targetStatus === "Scheduled") {
         if (!d.startDate || !d.startTime) {
           return "Start Date and Start Time are required to schedule an exam.";
@@ -2975,7 +2710,7 @@
       const clsNorm = normalizeClass1To12(d.className);
       const finalStatus = requestedStatus === "Cancelled"
         ? "Cancelled"
-        : (requestedStatus === "Draft" ? "Draft" : (requestedStatus === "Published" ? "Published" : "Scheduled"));
+        : (requestedStatus === "Draft" ? "Draft" : "Scheduled");
 
       const validationErr = validateExamScheduleAndBuilder(finalStatus);
       if (validationErr) {
@@ -3990,54 +3725,6 @@
       const safeStudent = String(certObj.studentName || "Student").trim().replace(/[^a-zA-Z0-9_-]+/g, "_");
       const safeCertId = String(certObj.certificateId || "CERT").trim().replace(/[^a-zA-Z0-9_-]+/g, "_");
       pdf.save(`Examora_Certificate_${safeStudent}_${safeCertId}.pdf`);
-    }
-
-    function renderCertificatesModule(vp) {
-      const cb = state.certBuilder;
-      const certs = state.collections.certificates || [];
-      const students = (state.collections.users || []).filter((u) => u.role === "STUDENT");
-      const activeTab = state.certTab || "create";
-
-      const subTabs = [
-        { id: "create", label: "1. Generate Certificate" },
-        { id: "issued", label: `2. Issued Certificates (${certs.length})` },
-        { id: "templates", label: "3. Templates" },
-        { id: "verify", label: "4. Verify ID" },
-        { id: "settings", label: "5. Signatory & Seal" }
-      ];
-
-      vp.innerHTML = `
-        <div class="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h1 class="text-2xl font-extrabold">Certificate Management</h1>
-            <p class="text-xs text-[#64748B]">Generate certificates, preview, download A4 Landscape PDF, print, and verify Certificate IDs.</p>
-          </div>
-          <button type="button" onclick="syncAllFirestoreCollections('Fetching Certificates...').then(renderCurrentRoute)" class="px-4 py-2 rounded-xl border text-xs font-bold cursor-pointer">Sync Firestore</button>
-        </div>
-
-        <div class="flex flex-wrap gap-2">
-          ${subTabs.map((t) => `
-            <button type="button" onclick="state.certTab='${t.id}'; renderCurrentRoute()" class="px-3.5 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
-              activeTab === t.id
-                ? "bg-[#101B32] text-white dark:bg-[#2563EB] shadow"
-                : "bg-white dark:bg-[#101B32] border border-[#E2E8F0] dark:border-slate-800 text-[#64748B]"
-            }">${t.label}</button>
-          `).join("")}
-        </div>
-
-        ${activeTab === "create" ? renderCertCreateTab(cb, students)
-          : activeTab === "issued" ? renderCertIssuedTab(certs)
-          : activeTab === "templates" ? renderCertTemplatesTab()
-          : activeTab === "verify" ? renderCertVerifyTab()
-          : renderCertSettingsTab()
-        }
-      `;
-
-      if (activeTab === "create") {
-        hydrateCertificateQrCodes([cb.certificateId]);
-      } else if (activeTab === "issued") {
-        hydrateCertificateQrCodes(certs.slice(0, 8).map((c) => c.certificateId || c.id));
-      }
     }
 
     function renderCertificateDocumentPreviewHtml(certObj, compact = false) {
