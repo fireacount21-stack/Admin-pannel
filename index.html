@@ -427,6 +427,7 @@
         notifications: [],
         certificates: [],
         admin_logs: [],
+        support_tickets: [],
         settings: {
           websiteName: "EXAMORA",
           websiteDescription: "Enterprise Examination & Assessment Management Platform",
@@ -511,6 +512,7 @@
     const NAV_ITEMS = [
       { id: "dashboard", label: "Dashboard", path: "/admin/dashboard", icon: "layout-dashboard" },
       { id: "students", label: "Student Management", path: "/admin/students", icon: "graduation-cap" },
+      { id: "support-tickets", label: "Customer Care Tickets", path: "/admin/support-tickets", icon: "headset" },
       { id: "teachers", label: "Teacher Management", path: "/admin/teachers", icon: "users" },
       { id: "questions", label: "Question Bank", path: "/admin/questions", icon: "help-circle" },
       { id: "import-questions-csv", label: "Quick Questions", path: "/admin/questions/import-csv", icon: "file-spreadsheet" },
@@ -803,7 +805,7 @@
         const colNames = [
           "users", "subjects", "chapters", "topics", "questions",
           "exams", "exam_attempts", "results", "study_materials",
-          "announcements", "notifications", "certificates", "admin_logs"
+          "announcements", "notifications", "certificates", "admin_logs", "support_tickets"
         ];
 
         await Promise.all(
@@ -953,6 +955,7 @@
       switch (state.currentRoute) {
         case "dashboard": renderDashboard(vp); break;
         case "students": renderStudentsModule(vp); break;
+        case "support-tickets": renderSupportTicketsModule(vp); break;
         case "teachers": renderTeachersModule(vp); break;
         case "questions": renderQuestionBankModule(vp); break;
         case "import-questions-csv": renderImportQuestionsCsvModule(vp); break;
@@ -1268,7 +1271,7 @@
                   <td class="py-3 px-3">${escapeHtml(s.email || "-")}</td>
                   <td class="py-3 px-3">${escapeHtml(s.className || "-")}</td>
                   <td class="py-3 px-3">${escapeHtml(s.rollNumber || "-")}</td>
-                  <td class="py-3 px-3">${statusBadge(s.status || "Pending")}</td>
+                  <td class="py-3 px-3">${statusBadge(s.status || "Pending")} ${s.status === "Suspended" && s.suspensionReason ? `<button type="button" onclick="showStudentSuspensionReason('${s.id}')" class="ml-1 text-[#2563EB] underline">Reason</button>` : ""}</td>
                   <td class="py-3 px-3 text-right space-x-1">
                     <button type="button" onclick="updateStudentStatus('${s.id}', 'Active')" class="px-2 py-1 rounded bg-[#16A36A]/15 text-[#16A36A] font-semibold cursor-pointer">Approve/Activate</button>
                     <button type="button" onclick="updateStudentStatus('${s.id}', 'Suspended')" class="px-2 py-1 rounded bg-[#E59A23]/15 text-[#E59A23] font-semibold cursor-pointer">Suspend</button>
@@ -1332,19 +1335,142 @@
     };
 
     window.updateStudentStatus = async (id, status) => {
+      if (status === "Suspended") {
+        openModal(
+          "Suspend Student Account",
+          `<div class="space-y-2"><p class="text-xs text-[#64748B]">Suspension reason will be saved with the student record and shown in the account status details.</p><label class="text-xs font-semibold">Reason for suspension *</label><textarea id="student-suspension-reason" rows="4" maxlength="500" required placeholder="Explain why this account is being suspended..." class="w-full mt-1 px-3 py-2 rounded-lg border dark:bg-slate-900 dark:border-slate-700"></textarea></div>`,
+          `<button type="button" onclick="closeModal()" class="px-4 py-2 rounded-lg border text-xs font-semibold">Cancel</button><button type="button" onclick="confirmStudentSuspension('${id}')" class="px-4 py-2 rounded-lg bg-[#DC4545] text-white text-xs font-bold">Confirm Suspension</button>`
+        );
+        return;
+      }
+      await saveStudentStatus(id, status, "");
+    };
+
+    window.confirmStudentSuspension = async (id) => {
+      const reason = document.getElementById("student-suspension-reason")?.value.trim() || "";
+      if (reason.length < 5) return showToast("Please enter a clear suspension reason (at least 5 characters).", "warning");
+      closeModal();
+      await saveStudentStatus(id, "Suspended", reason);
+    };
+
+    async function saveStudentStatus(id, status, reason = "") {
       await runFirebaseOperation(async () => {
-        await updateDoc(doc(db, "users", id), { status, updatedAt: serverTimestamp() });
-        await logAdminAction(`SET_STATUS_${status.toUpperCase()}`, "STUDENTS", id);
+        const payload = { status, updatedAt: serverTimestamp() };
+        if (status === "Suspended") {
+          payload.suspensionReason = reason;
+          payload.suspendedAt = serverTimestamp();
+          payload.suspendedBy = state.user?.email || "Super Admin";
+        } else if (status === "Active") {
+          const currentStudent = state.collections.users.find(u => u.id === id);
+          payload.previousSuspensionReason = currentStudent?.suspensionReason || currentStudent?.previousSuspensionReason || "";
+          payload.suspensionReason = "";
+          payload.suspendedAt = null;
+          payload.suspendedBy = "";
+          payload.reactivatedAt = serverTimestamp();
+        }
+        await updateDoc(doc(db, "users", id), payload);
+        await logAdminAction(`SET_STATUS_${status.toUpperCase()}`, "STUDENTS", id, "SUCCESS", { reason });
         await syncAllFirestoreCollections("Updating Student List...");
         renderCurrentRoute();
         showToast(`Account status updated to ${status}.`, "success");
       }, { title: "Updating Student", message: "Updating Records in Firestore..." });
+    }
+
+    window.showStudentSuspensionReason = (id) => {
+      const student = state.collections.users.find(u => u.id === id);
+      if (!student) return showToast("Student record not found.", "danger");
+      openModal("Account Suspension Details", `<div class="space-y-3 text-xs"><div><span class="text-[#64748B]">Student</span><div class="font-bold">${escapeHtml(student.name || student.email || id)}</div></div><div><span class="text-[#64748B]">Status</span><div>${statusBadge(student.status || "Pending")}</div></div><div><span class="text-[#64748B]">Reason</span><p class="mt-1 p-3 rounded-xl bg-slate-50 dark:bg-slate-900 whitespace-pre-wrap">${escapeHtml(student.suspensionReason || "No suspension reason recorded.")}</p></div></div>`, `<button type="button" onclick="closeModal()" class="px-4 py-2 rounded-lg bg-[#2563EB] text-white text-xs font-bold">Close</button>`);
     };
 
     window.exportStudentsCSV = () => {
       const students = state.collections.users.filter((u) => u.role === "STUDENT");
       const rows = [["StudentID", "Name", "Email", "Class", "RollNumber", "Status"], ...students.map((s) => [s.studentId || s.id, s.name, s.email, s.className, s.rollNumber, s.status])];
       downloadCSV("examora_students.csv", rows);
+    };
+
+    // -------------------------------------------------------------------------
+    // MODULE: CUSTOMER CARE & SUPPORT TICKETS
+    // -------------------------------------------------------------------------
+    function renderSupportTicketsModule(vp) {
+      const tickets = [...(state.collections.support_tickets || [])].sort((a, b) => {
+        const at = a.createdAt?.toMillis ? a.createdAt.toMillis() : (a.createdAt?.seconds || 0) * 1000;
+        const bt = b.createdAt?.toMillis ? b.createdAt.toMillis() : (b.createdAt?.seconds || 0) * 1000;
+        return bt - at;
+      });
+      const open = tickets.filter(t => !["Resolved", "Closed"].includes(t.status)).length;
+      const resolved = tickets.filter(t => t.status === "Resolved").length;
+      const suspended = state.collections.users.filter(u => u.role === "STUDENT" && u.status === "Suspended").length;
+      const query = (document.getElementById("admin-ticket-search")?.value || "").trim().toLowerCase();
+      const filtered = tickets.filter(t => !query || [t.ticketNo,t.studentName,t.studentEmail,t.studentId,t.subject,t.category,t.status].some(v => String(v || "").toLowerCase().includes(query)));
+      vp.innerHTML = `
+        <div class="space-y-5">
+          <div class="flex flex-wrap items-center justify-between gap-3"><div><h1 class="text-2xl font-extrabold">Customer Care &amp; Support Tickets</h1><p class="text-xs text-[#64748B] mt-1">Review student issues, reply, resolve tickets and restore accounts when the suspension issue is fixed.</p></div><button type="button" onclick="syncAllFirestoreCollections('Refreshing Support Tickets...').then(renderCurrentRoute)" class="px-4 py-2 rounded-xl border text-xs font-bold">Refresh Tickets</button></div>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div class="bg-white dark:bg-[#101B32] border rounded-2xl p-4"><div class="text-xs text-[#64748B]">Total Tickets</div><div class="text-2xl font-extrabold mt-1">${tickets.length}</div></div>
+            <div class="bg-white dark:bg-[#101B32] border rounded-2xl p-4"><div class="text-xs text-[#64748B]">Open / In Progress</div><div class="text-2xl font-extrabold mt-1 text-[#E59A23]">${open}</div></div>
+            <div class="bg-white dark:bg-[#101B32] border rounded-2xl p-4"><div class="text-xs text-[#64748B]">Resolved Tickets · Suspended Students</div><div class="text-2xl font-extrabold mt-1 text-[#16A36A]">${resolved} <span class="text-sm text-[#64748B]">· ${suspended}</span></div></div>
+          </div>
+          <div class="bg-white dark:bg-[#101B32] border rounded-2xl p-4 space-y-3"><div class="flex flex-wrap gap-2 items-center justify-between"><h2 class="font-extrabold">All Support Tickets</h2><input id="admin-ticket-search" oninput="filterAdminTickets()" value="${escapeHtml(query)}" placeholder="Search ticket no., student, issue..." class="w-full sm:w-80 px-3 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700 text-xs" /></div>
+            <div class="overflow-x-auto"><table class="w-full min-w-[850px] text-left text-xs"><thead><tr class="border-b text-[#64748B]"><th class="py-3 px-2">Ticket Number</th><th class="py-3 px-2">Student</th><th class="py-3 px-2">Issue</th><th class="py-3 px-2">Priority</th><th class="py-3 px-2">Status</th><th class="py-3 px-2">Account</th><th class="py-3 px-2">Action</th></tr></thead><tbody class="divide-y">${filtered.length ? filtered.map(t => { const u=state.collections.users.find(x=>x.id===t.studentUid); return `<tr><td class="py-3 px-2 font-mono font-bold">${escapeHtml(t.ticketNo || t.id)}</td><td class="py-3 px-2"><div class="font-bold">${escapeHtml(t.studentName || "Student")}</div><div class="text-[#64748B]">${escapeHtml(t.studentEmail || t.studentId || "")}</div></td><td class="py-3 px-2"><div class="font-semibold">${escapeHtml(t.subject || "Support request")}</div><div class="text-[#64748B]">${escapeHtml(t.category || "Other")}</div></td><td class="py-3 px-2">${statusBadge(t.priority || "Normal")}</td><td class="py-3 px-2">${statusBadge(t.status || "Open")}</td><td class="py-3 px-2">${u?.status === "Suspended" ? `<span class="text-[#DC4545] font-bold">Suspended</span><div class="text-[#64748B] max-w-[160px] truncate" title="${escapeHtml(u.suspensionReason || "")}">${escapeHtml(u.suspensionReason || "Reason not recorded")}</div>` : escapeHtml(u?.status || "Unknown")}</td><td class="py-3 px-2"><button type="button" onclick="openAdminTicket('${t.id}')" class="px-3 py-1.5 rounded-lg bg-[#2563EB] text-white font-bold">Review / Resolve</button></td></tr>`; }).join("") : `<tr><td colspan="7" class="py-8 text-center text-[#64748B]">No support tickets found. If students have submitted tickets, press Refresh Tickets and verify Firestore access.</td></tr>`}</tbody></table></div>
+          </div>
+        </div>`;
+      lucide.createIcons();
+    }
+
+    window.filterAdminTickets = () => {
+      const input = document.getElementById("admin-ticket-search");
+      const value = input?.value || "";
+      renderSupportTicketsModule(document.getElementById("main-viewport"));
+      const next = document.getElementById("admin-ticket-search");
+      if (next) { next.value = value; next.focus(); }
+    };
+
+    window.openAdminTicket = (ticketId) => {
+      const t = (state.collections.support_tickets || []).find(x => x.id === ticketId);
+      if (!t) return showToast("Ticket not found. Refresh the ticket list.", "danger");
+      const student = state.collections.users.find(x => x.id === t.studentUid);
+      const isSuspended = student?.status === "Suspended";
+      openModal(`Ticket ${t.ticketNo || t.id}`, `<div class="space-y-3 text-xs max-h-[65vh] overflow-y-auto pr-1">
+        <div class="grid grid-cols-2 gap-2"><div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-900"><div class="text-[#64748B]">Status</div><div class="mt-1">${statusBadge(t.status || "Open")}</div></div><div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-900"><div class="text-[#64748B]">Priority</div><div class="mt-1 font-bold">${escapeHtml(t.priority || "Normal")}</div></div></div>
+        <div><b>Student:</b> ${escapeHtml(t.studentName || "Student")} · ${escapeHtml(t.studentEmail || "")}<br><b>Student ID:</b> ${escapeHtml(t.studentId || "-")} · <b>Class:</b> ${escapeHtml(t.className || "-")}</div>
+        <div><b>Category:</b> ${escapeHtml(t.category || "Other")}<br><b>Subject:</b> ${escapeHtml(t.subject || "-")}</div>
+        <div><b>Student's Description</b><p class="mt-1 p-3 rounded-xl bg-slate-50 dark:bg-slate-900 whitespace-pre-wrap">${escapeHtml(t.description || "No description provided.")}</p></div>
+        ${isSuspended ? `<div class="p-3 rounded-xl border border-red-300 bg-red-50 dark:bg-red-950/20"><b class="text-[#DC4545]">Student account is suspended</b><p class="mt-1">Reason: ${escapeHtml(student.suspensionReason || "No reason recorded")}</p><p class="mt-1 text-[#64748B]">When the related issue is fixed, you can resolve this ticket and reactivate the account together.</p></div>` : ""}
+        <label class="block font-bold">Admin Reply / Resolution Note<textarea id="admin-ticket-reply" rows="4" maxlength="2000" placeholder="Explain the solution or what was fixed..." class="w-full mt-1 p-3 rounded-xl border dark:bg-slate-900 dark:border-slate-700">${escapeHtml(t.adminReply || t.resolutionNote || "")}</textarea></label>
+        <label class="block font-bold">Ticket Status<select id="admin-ticket-status" class="w-full mt-1 p-3 rounded-xl border dark:bg-slate-900 dark:border-slate-700"><option ${t.status === "Open" ? "selected" : ""}>Open</option><option ${t.status === "In Progress" ? "selected" : ""}>In Progress</option><option ${t.status === "Resolved" ? "selected" : ""}>Resolved</option><option ${t.status === "Closed" ? "selected" : ""}>Closed</option></select></label>
+        ${isSuspended ? `<label class="flex items-start gap-2 p-3 rounded-xl border"><input id="admin-reactivate-student" type="checkbox" checked class="mt-0.5"/><span><b>Reactivate student account</b><span class="block text-[#64748B] mt-1">Only tick this after confirming that the suspension-related issue has been corrected. Account status will change to Active and the old reason will be retained in the ticket/audit trail.</span></span></label>` : ""}
+      </div>`, `<button type="button" onclick="closeModal()" class="px-4 py-2 rounded-lg border text-xs font-semibold">Cancel</button><button type="button" onclick="saveAdminTicket('${t.id}')" class="px-4 py-2 rounded-lg bg-[#2563EB] text-white text-xs font-bold">Save Ticket Update</button>`);
+    };
+
+    window.saveAdminTicket = async (ticketId) => {
+      const t = (state.collections.support_tickets || []).find(x => x.id === ticketId);
+      if (!t) return showToast("Ticket not found.", "danger");
+      const status = document.getElementById("admin-ticket-status")?.value || "Open";
+      const reply = document.getElementById("admin-ticket-reply")?.value.trim() || "";
+      const reactivate = !!document.getElementById("admin-reactivate-student")?.checked;
+      if (status === "Resolved" && reply.length < 5) return showToast("Add a short resolution note before resolving the ticket.", "warning");
+      if (reactivate && status !== "Resolved") return showToast("To reactivate the account from this ticket, set the ticket status to Resolved.", "warning");
+      if (reactivate && !confirm("Confirm: the issue related to suspension has been fixed and you want to reactivate this student account?")) return;
+      if (reactivate) {
+        const linkedStudent = state.collections.users.find(x => x.id === t.studentUid);
+        if (!linkedStudent || linkedStudent.status !== "Suspended") return showToast("This ticket's student account is not currently suspended. Ticket will not change account status.", "warning");
+      }
+      await runFirebaseOperation(async () => {
+        const ticketPayload = { status, adminReply: reply, resolutionNote: status === "Resolved" ? reply : (t.resolutionNote || ""), updatedAt: serverTimestamp(), lastUpdatedBy: state.user?.email || "Super Admin" };
+        if (status === "Resolved") ticketPayload.resolvedAt = serverTimestamp();
+        await updateDoc(doc(db, "support_tickets", ticketId), ticketPayload);
+        if (reactivate) {
+          const student = state.collections.users.find(x => x.id === t.studentUid);
+          if (!student || student.status !== "Suspended") throw new Error("Student account is not currently suspended; ticket update saved but reactivation was not applied.");
+          await updateDoc(doc(db, "users", t.studentUid), { status: "Active", previousSuspensionReason: student.suspensionReason || "", suspensionReason: "", suspendedAt: null, suspendedBy: "", reactivatedAt: serverTimestamp(), reactivatedBy: state.user?.email || "Super Admin", reactivationTicketNo: t.ticketNo || ticketId, updatedAt: serverTimestamp() });
+          await logAdminAction("REACTIVATE_AFTER_SUPPORT_RESOLUTION", "SUPPORT_TICKETS", ticketId, "SUCCESS", { ticketNo: t.ticketNo || ticketId, studentUid: t.studentUid, previousSuspensionReason: student.suspensionReason || "" });
+        }
+        await logAdminAction(status === "Resolved" ? "RESOLVE_SUPPORT_TICKET" : "UPDATE_SUPPORT_TICKET", "SUPPORT_TICKETS", ticketId, "SUCCESS", { ticketNo: t.ticketNo || ticketId, status, reactivate });
+        closeModal();
+        await syncAllFirestoreCollections("Updating Ticket and Student Account...");
+        renderCurrentRoute();
+        showToast(reactivate ? "Ticket resolved and student account reactivated." : `Ticket ${t.ticketNo || ""} updated.`, "success");
+      }, { title: "Saving Support Ticket", message: "Updating ticket and related account records..." });
     };
 
     // -------------------------------------------------------------------------
@@ -5240,6 +5366,13 @@
         Approved: "bg-[#2563EB]/15 text-[#2563EB]",
         SUCCESS: "bg-[#16A36A]/15 text-[#16A36A]",
         Pending: "bg-[#E59A23]/15 text-[#E59A23]",
+        Open: "bg-[#E59A23]/15 text-[#E59A23]",
+        "In Progress": "bg-[#2563EB]/15 text-[#2563EB]",
+        Resolved: "bg-[#16A36A]/15 text-[#16A36A]",
+        Closed: "bg-slate-200 dark:bg-slate-800 text-[#64748B]",
+        High: "bg-orange-500/15 text-orange-500",
+        Urgent: "bg-[#DC4545]/15 text-[#DC4545]",
+        Normal: "bg-slate-100 dark:bg-slate-800 text-[#64748B]",
         Scheduled: "bg-[#E59A23]/15 text-[#E59A23]",
         Draft: "bg-slate-200 dark:bg-slate-800 text-[#64748B]",
         Suspended: "bg-[#DC4545]/15 text-[#DC4545]",
