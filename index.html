@@ -266,6 +266,7 @@
       setDoc,
       addDoc,
       updateDoc,
+      arrayUnion,
       deleteDoc,
       writeBatch,
       serverTimestamp
@@ -1389,7 +1390,7 @@
     };
 
     // -------------------------------------------------------------------------
-    // MODULE: CUSTOMER CARE & SUPPORT TICKETS
+    // MODULE: CUSTOMER CARE & SUPPORT TICKETS (STUDENT CHAT COMPATIBLE)
     // -------------------------------------------------------------------------
     function renderSupportTicketsModule(vp) {
       const tickets = [...(state.collections.support_tickets || [])].sort((a, b) => {
@@ -1398,20 +1399,61 @@
         return bt - at;
       });
       const open = tickets.filter(t => !["Resolved", "Closed"].includes(t.status)).length;
+      const urgent = tickets.filter(t => ["Urgent", "High"].includes(t.priority) && !["Resolved", "Closed"].includes(t.status)).length;
       const resolved = tickets.filter(t => t.status === "Resolved").length;
       const suspended = state.collections.users.filter(u => u.role === "STUDENT" && u.status === "Suspended").length;
       const query = (document.getElementById("admin-ticket-search")?.value || "").trim().toLowerCase();
-      const filtered = tickets.filter(t => !query || [t.ticketNo,t.studentName,t.studentEmail,t.studentId,t.subject,t.category,t.status].some(v => String(v || "").toLowerCase().includes(query)));
+      const statusFilter = document.getElementById("admin-ticket-status-filter")?.value || "All";
+      const priorityFilter = document.getElementById("admin-ticket-priority-filter")?.value || "All";
+      const filtered = tickets.filter(t => {
+        const searchMatch = !query || [
+          t.ticketNo, t.id, t.studentName, t.studentEmail, t.studentId,
+          t.studentClass, t.className, t.studentRollNumber, t.rollNumber,
+          t.subject, t.category, t.ticketType, t.status
+        ].some(v => String(v || "").toLowerCase().includes(query));
+        return searchMatch && (statusFilter === "All" || (t.status || "Open") === statusFilter)
+          && (priorityFilter === "All" || (t.priority || "Normal") === priorityFilter);
+      });
       vp.innerHTML = `
         <div class="space-y-5">
-          <div class="flex flex-wrap items-center justify-between gap-3"><div><h1 class="text-2xl font-extrabold">Customer Care &amp; Support Tickets</h1><p class="text-xs text-[#64748B] mt-1">Review student issues, reply, resolve tickets and restore accounts when the suspension issue is fixed.</p></div><button type="button" onclick="syncAllFirestoreCollections('Refreshing Support Tickets...').then(renderCurrentRoute)" class="px-4 py-2 rounded-xl border text-xs font-bold">Refresh Tickets</button></div>
-          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div><h1 class="text-2xl font-extrabold">Customer Care &amp; Help Center</h1>
+            <p class="text-xs text-[#64748B] mt-1">Review student chatbot requests, read conversations, reply, manage priority and resolve tickets.</p></div>
+            <button type="button" onclick="syncAllFirestoreCollections('Refreshing Support Tickets...').then(renderCurrentRoute)" class="px-4 py-2 rounded-xl border text-xs font-bold">Refresh Tickets</button>
+          </div>
+          <div class="grid grid-cols-2 xl:grid-cols-4 gap-3">
             <div class="bg-white dark:bg-[#101B32] border rounded-2xl p-4"><div class="text-xs text-[#64748B]">Total Tickets</div><div class="text-2xl font-extrabold mt-1">${tickets.length}</div></div>
             <div class="bg-white dark:bg-[#101B32] border rounded-2xl p-4"><div class="text-xs text-[#64748B]">Open / In Progress</div><div class="text-2xl font-extrabold mt-1 text-[#E59A23]">${open}</div></div>
-            <div class="bg-white dark:bg-[#101B32] border rounded-2xl p-4"><div class="text-xs text-[#64748B]">Resolved Tickets · Suspended Students</div><div class="text-2xl font-extrabold mt-1 text-[#16A36A]">${resolved} <span class="text-sm text-[#64748B]">· ${suspended}</span></div></div>
+            <div class="bg-white dark:bg-[#101B32] border rounded-2xl p-4"><div class="text-xs text-[#64748B]">Urgent / High Open</div><div class="text-2xl font-extrabold mt-1 text-[#DC4545]">${urgent}</div></div>
+            <div class="bg-white dark:bg-[#101B32] border rounded-2xl p-4"><div class="text-xs text-[#64748B]">Resolved · Suspended Students</div><div class="text-2xl font-extrabold mt-1 text-[#16A36A]">${resolved} <span class="text-sm text-[#64748B]">· ${suspended}</span></div></div>
           </div>
-          <div class="bg-white dark:bg-[#101B32] border rounded-2xl p-4 space-y-3"><div class="flex flex-wrap gap-2 items-center justify-between"><h2 class="font-extrabold">All Support Tickets</h2><input id="admin-ticket-search" oninput="filterAdminTickets()" value="${escapeHtml(query)}" placeholder="Search ticket no., student, issue..." class="w-full sm:w-80 px-3 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700 text-xs" /></div>
-            <div class="overflow-x-auto"><table class="w-full min-w-[850px] text-left text-xs"><thead><tr class="border-b text-[#64748B]"><th class="py-3 px-2">Ticket Number</th><th class="py-3 px-2">Student</th><th class="py-3 px-2">Issue</th><th class="py-3 px-2">Priority</th><th class="py-3 px-2">Status</th><th class="py-3 px-2">Account</th><th class="py-3 px-2">Action</th></tr></thead><tbody class="divide-y">${filtered.length ? filtered.map(t => { const u=state.collections.users.find(x=>x.id===t.studentUid); return `<tr><td class="py-3 px-2 font-mono font-bold">${escapeHtml(t.ticketNo || t.id)}</td><td class="py-3 px-2"><div class="font-bold">${escapeHtml(t.studentName || "Student")}</div><div class="text-[#64748B]">${escapeHtml(t.studentEmail || t.studentId || "")}</div></td><td class="py-3 px-2"><div class="font-semibold">${escapeHtml(t.subject || "Support request")}</div><div class="text-[#64748B]">${escapeHtml(t.category || "Other")}</div></td><td class="py-3 px-2">${statusBadge(t.priority || "Normal")}</td><td class="py-3 px-2">${statusBadge(t.status || "Open")}</td><td class="py-3 px-2">${u?.status === "Suspended" ? `<span class="text-[#DC4545] font-bold">Suspended</span><div class="text-[#64748B] max-w-[160px] truncate" title="${escapeHtml(u.suspensionReason || "")}">${escapeHtml(u.suspensionReason || "Reason not recorded")}</div>` : escapeHtml(u?.status || "Unknown")}</td><td class="py-3 px-2"><button type="button" onclick="openAdminTicket('${t.id}')" class="px-3 py-1.5 rounded-lg bg-[#2563EB] text-white font-bold">Review / Resolve</button></td></tr>`; }).join("") : `<tr><td colspan="7" class="py-8 text-center text-[#64748B]">No support tickets found. If students have submitted tickets, press Refresh Tickets and verify Firestore access.</td></tr>`}</tbody></table></div>
+          <div class="bg-white dark:bg-[#101B32] border rounded-2xl p-4 space-y-3">
+            <div class="flex flex-wrap gap-2 items-center justify-between"><h2 class="font-extrabold">All Support Tickets</h2>
+              <input id="admin-ticket-search" oninput="filterAdminTickets()" value="${escapeHtml(query)}" placeholder="Search ticket, student, email, roll..." class="w-full sm:w-72 px-3 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700 text-xs" />
+            </div>
+            <div class="flex flex-wrap gap-2">
+              <select id="admin-ticket-status-filter" onchange="filterAdminTickets()" class="px-3 py-2 rounded-xl border dark:bg-slate-900 text-xs">
+                ${["All","Open","In Progress","Resolved","Closed"].map(v=>`<option ${statusFilter===v?"selected":""} value="${v}">${v} Status</option>`).join("")}
+              </select>
+              <select id="admin-ticket-priority-filter" onchange="filterAdminTickets()" class="px-3 py-2 rounded-xl border dark:bg-slate-900 text-xs">
+                ${["All","Urgent","High","Normal","Low"].map(v=>`<option ${priorityFilter===v?"selected":""} value="${v}">${v} Priority</option>`).join("")}
+              </select>
+            </div>
+            <div class="overflow-x-auto"><table class="w-full min-w-[900px] text-left text-xs">
+              <thead><tr class="border-b text-[#64748B]"><th class="py-3 px-2">Ticket ID</th><th class="py-3 px-2">Student</th><th class="py-3 px-2">Issue</th><th class="py-3 px-2">Priority</th><th class="py-3 px-2">Status</th><th class="py-3 px-2">Account</th><th class="py-3 px-2">Action</th></tr></thead>
+              <tbody class="divide-y">${filtered.length ? filtered.map(t => {
+                const u=state.collections.users.find(x=>x.id===t.studentUid);
+                const ticketId=t.ticketNo || t.id;
+                return `<tr>
+                  <td class="py-3 px-2 font-mono font-bold">${escapeHtml(ticketId)}</td>
+                  <td class="py-3 px-2"><div class="font-bold">${escapeHtml(t.studentName || "Student")}</div><div class="text-[#64748B]">${escapeHtml(t.studentEmail || t.studentId || "")}</div><div class="text-[#64748B]">${escapeHtml(t.studentClass || t.className || "-")} · Roll ${escapeHtml(t.studentRollNumber || t.rollNumber || "-")}</div></td>
+                  <td class="py-3 px-2"><div class="font-semibold">${escapeHtml(t.subject || "Support request")}</div><div class="text-[#64748B]">${escapeHtml(t.category || t.ticketType || "Other")}</div></td>
+                  <td class="py-3 px-2">${statusBadge(t.priority || "Normal")}</td><td class="py-3 px-2">${statusBadge(t.status || "Open")}</td>
+                  <td class="py-3 px-2">${u?.status === "Suspended" ? `<span class="text-[#DC4545] font-bold">Suspended</span><div class="text-[#64748B] max-w-[160px] truncate">${escapeHtml(u.suspensionReason || "Reason not recorded")}</div>` : escapeHtml(u?.status || "Unknown")}</td>
+                  <td class="py-3 px-2"><button type="button" onclick="openAdminTicket('${t.id}')" class="px-3 py-1.5 rounded-lg bg-[#2563EB] text-white font-bold">Open Ticket</button></td>
+                </tr>`;
+              }).join("") : `<tr><td colspan="7" class="py-8 text-center text-[#64748B]">No support tickets match these filters.</td></tr>`}</tbody>
+            </table></div>
           </div>
         </div>`;
       lucide.createIcons();
@@ -1420,9 +1462,15 @@
     window.filterAdminTickets = () => {
       const input = document.getElementById("admin-ticket-search");
       const value = input?.value || "";
+      const status = document.getElementById("admin-ticket-status-filter")?.value || "All";
+      const priority = document.getElementById("admin-ticket-priority-filter")?.value || "All";
       renderSupportTicketsModule(document.getElementById("main-viewport"));
       const next = document.getElementById("admin-ticket-search");
       if (next) { next.value = value; next.focus(); }
+      const sf = document.getElementById("admin-ticket-status-filter");
+      const pf = document.getElementById("admin-ticket-priority-filter");
+      if (sf) sf.value = status;
+      if (pf) pf.value = priority;
     };
 
     window.openAdminTicket = (ticketId) => {
@@ -1430,15 +1478,29 @@
       if (!t) return showToast("Ticket not found. Refresh the ticket list.", "danger");
       const student = state.collections.users.find(x => x.id === t.studentUid);
       const isSuspended = student?.status === "Suspended";
-      openModal(`Ticket ${t.ticketNo || t.id}`, `<div class="space-y-3 text-xs max-h-[65vh] overflow-y-auto pr-1">
-        <div class="grid grid-cols-2 gap-2"><div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-900"><div class="text-[#64748B]">Status</div><div class="mt-1">${statusBadge(t.status || "Open")}</div></div><div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-900"><div class="text-[#64748B]">Priority</div><div class="mt-1 font-bold">${escapeHtml(t.priority || "Normal")}</div></div></div>
-        <div><b>Student:</b> ${escapeHtml(t.studentName || "Student")} · ${escapeHtml(t.studentEmail || "")}<br><b>Student ID:</b> ${escapeHtml(t.studentId || "-")} · <b>Class:</b> ${escapeHtml(t.className || "-")}</div>
-        <div><b>Category:</b> ${escapeHtml(t.category || "Other")}<br><b>Subject:</b> ${escapeHtml(t.subject || "-")}</div>
-        <div><b>Student's Description</b><p class="mt-1 p-3 rounded-xl bg-slate-50 dark:bg-slate-900 whitespace-pre-wrap">${escapeHtml(t.description || "No description provided.")}</p></div>
-        ${isSuspended ? `<div class="p-3 rounded-xl border border-red-300 bg-red-50 dark:bg-red-950/20"><b class="text-[#DC4545]">Student account is suspended</b><p class="mt-1">Reason: ${escapeHtml(student.suspensionReason || "No reason recorded")}</p><p class="mt-1 text-[#64748B]">When the related issue is fixed, you can resolve this ticket and reactivate the account together.</p></div>` : ""}
-        <label class="block font-bold">Admin Reply / Resolution Note<textarea id="admin-ticket-reply" rows="4" maxlength="2000" placeholder="Explain the solution or what was fixed..." class="w-full mt-1 p-3 rounded-xl border dark:bg-slate-900 dark:border-slate-700">${escapeHtml(t.adminReply || t.resolutionNote || "")}</textarea></label>
-        <label class="block font-bold">Ticket Status<select id="admin-ticket-status" class="w-full mt-1 p-3 rounded-xl border dark:bg-slate-900 dark:border-slate-700"><option ${t.status === "Open" ? "selected" : ""}>Open</option><option ${t.status === "In Progress" ? "selected" : ""}>In Progress</option><option ${t.status === "Resolved" ? "selected" : ""}>Resolved</option><option ${t.status === "Closed" ? "selected" : ""}>Closed</option></select></label>
-        ${isSuspended ? `<label class="flex items-start gap-2 p-3 rounded-xl border"><input id="admin-reactivate-student" type="checkbox" checked class="mt-0.5"/><span><b>Reactivate student account</b><span class="block text-[#64748B] mt-1">Only tick this after confirming that the suspension-related issue has been corrected. Account status will change to Active and the old reason will be retained in the ticket/audit trail.</span></span></label>` : ""}
+      const history = Array.isArray(t.chatHistory) ? t.chatHistory : [];
+      const historyHtml = history.length ? history.map(m => {
+        const who = String(m.who || m.sender || "student").toLowerCase();
+        const isAdmin = who === "admin" || who === "administrator";
+        return `<div class="flex ${isAdmin ? "justify-end" : "justify-start"}"><div class="max-w-[92%] rounded-xl p-3 ${isAdmin ? "bg-blue-100 dark:bg-blue-950/40" : "bg-slate-100 dark:bg-slate-900"}"><div class="font-bold mb-1">${isAdmin ? "Admin" : who === "user" ? "Student" : "EXAMORA Support"}</div><div class="whitespace-pre-wrap">${escapeHtml(m.text || m.message || "")}</div></div></div>`;
+      }).join("") : `<p class="text-[#64748B]">No chat transcript was attached to this ticket. Read the student's issue description below.</p>`;
+      openModal(`Ticket ${t.ticketNo || t.id}`, `<div class="space-y-3 text-xs max-h-[70vh] overflow-y-auto pr-1">
+        <div class="grid grid-cols-2 gap-2">
+          <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-900"><div class="text-[#64748B]">Status</div><div class="mt-1">${statusBadge(t.status || "Open")}</div></div>
+          <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-900"><div class="text-[#64748B]">Priority</div><div class="mt-1 font-bold">${escapeHtml(t.priority || "Normal")}</div></div>
+        </div>
+        <div><b>Student:</b> ${escapeHtml(t.studentName || "Student")} · ${escapeHtml(t.studentEmail || "")}<br><b>Student ID:</b> ${escapeHtml(t.studentId || "-")} · <b>Class:</b> ${escapeHtml(t.studentClass || t.className || "-")} · <b>Roll:</b> ${escapeHtml(t.studentRollNumber || t.rollNumber || "-")}</div>
+        <div><b>Category:</b> ${escapeHtml(t.category || t.ticketType || "Other")}<br><b>Subject:</b> ${escapeHtml(t.subject || "-")}<br><b>Language:</b> ${escapeHtml((t.language || "hi").toUpperCase())}</div>
+        <div><b>Student Conversation</b><div class="mt-2 p-3 rounded-xl border space-y-2 max-h-64 overflow-y-auto">${historyHtml}</div></div>
+        <div><b>Original Issue Summary</b><p class="mt-1 p-3 rounded-xl bg-slate-50 dark:bg-slate-900 whitespace-pre-wrap">${escapeHtml(t.description || "No description provided.")}</p></div>
+        ${isSuspended ? `<div class="p-3 rounded-xl border border-red-300 bg-red-50 dark:bg-red-950/20"><b class="text-[#DC4545]">Student account is suspended</b><p class="mt-1">Reason: ${escapeHtml(student.suspensionReason || "No reason recorded")}</p><p class="mt-1 text-[#64748B]">Only reactivate after confirming the suspension-related issue has been corrected.</p></div>` : ""}
+        <label class="block font-bold">Reply to Student<textarea id="admin-ticket-reply" rows="4" maxlength="2000" placeholder="Write a reply that should be shared with the student..." class="w-full mt-1 p-3 rounded-xl border dark:bg-slate-900 dark:border-slate-700">${escapeHtml(t.adminReply || "")}</textarea></label>
+        <label class="block font-bold">Internal Admin Note (not a student reply)<textarea id="admin-ticket-internal-note" rows="2" maxlength="2000" placeholder="Private note for the admin team..." class="w-full mt-1 p-3 rounded-xl border dark:bg-slate-900 dark:border-slate-700">${escapeHtml(t.internalNote || "")}</textarea></label>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <label class="block font-bold">Priority<select id="admin-ticket-priority" class="w-full mt-1 p-3 rounded-xl border dark:bg-slate-900 dark:border-slate-700">${["Urgent","High","Normal","Low"].map(v=>`<option ${((t.priority||"Normal")===v)?"selected":""}>${v}</option>`).join("")}</select></label>
+          <label class="block font-bold">Ticket Status<select id="admin-ticket-status" class="w-full mt-1 p-3 rounded-xl border dark:bg-slate-900 dark:border-slate-700">${["Open","In Progress","Resolved","Closed"].map(v=>`<option ${((t.status||"Open")===v)?"selected":""}>${v}</option>`).join("")}</select></label>
+        </div>
+        ${isSuspended ? `<label class="flex items-start gap-2 p-3 rounded-xl border"><input id="admin-reactivate-student" type="checkbox" class="mt-0.5"/><span><b>Reactivate student account</b><span class="block text-[#64748B] mt-1">Use only after fixing the issue and resolving this ticket.</span></span></label>` : ""}
       </div>`, `<button type="button" onclick="closeModal()" class="px-4 py-2 rounded-lg border text-xs font-semibold">Cancel</button><button type="button" onclick="saveAdminTicket('${t.id}')" class="px-4 py-2 rounded-lg bg-[#2563EB] text-white text-xs font-bold">Save Ticket Update</button>`);
     };
 
@@ -1446,18 +1508,34 @@
       const t = (state.collections.support_tickets || []).find(x => x.id === ticketId);
       if (!t) return showToast("Ticket not found.", "danger");
       const status = document.getElementById("admin-ticket-status")?.value || "Open";
+      const priority = document.getElementById("admin-ticket-priority")?.value || "Normal";
       const reply = document.getElementById("admin-ticket-reply")?.value.trim() || "";
+      const internalNote = document.getElementById("admin-ticket-internal-note")?.value.trim() || "";
       const reactivate = !!document.getElementById("admin-reactivate-student")?.checked;
-      if (status === "Resolved" && reply.length < 5) return showToast("Add a short resolution note before resolving the ticket.", "warning");
+      if (status === "Resolved" && reply.length < 5 && !t.adminReply) return showToast("Add a reply or resolution note before resolving the ticket.", "warning");
       if (reactivate && status !== "Resolved") return showToast("To reactivate the account from this ticket, set the ticket status to Resolved.", "warning");
-      if (reactivate && !confirm("Confirm: the issue related to suspension has been fixed and you want to reactivate this student account?")) return;
+      if (reactivate && !confirm("Confirm: the suspension-related issue has been fixed and you want to reactivate this student account?")) return;
       if (reactivate) {
         const linkedStudent = state.collections.users.find(x => x.id === t.studentUid);
-        if (!linkedStudent || linkedStudent.status !== "Suspended") return showToast("This ticket's student account is not currently suspended. Ticket will not change account status.", "warning");
+        if (!linkedStudent || linkedStudent.status !== "Suspended") return showToast("This ticket's student account is not currently suspended.", "warning");
       }
       await runFirebaseOperation(async () => {
-        const ticketPayload = { status, adminReply: reply, resolutionNote: status === "Resolved" ? reply : (t.resolutionNote || ""), updatedAt: serverTimestamp(), lastUpdatedBy: state.user?.email || "Super Admin" };
-        if (status === "Resolved") ticketPayload.resolvedAt = serverTimestamp();
+        const ticketPayload = {
+          status, priority, adminReply: reply, internalNote,
+          category: t.category || t.ticketType || "Other",
+          className: t.className || t.studentClass || "",
+          rollNumber: t.rollNumber || t.studentRollNumber || "",
+          updatedAt: serverTimestamp(),
+          lastUpdatedBy: state.user?.email || "Super Admin"
+        };
+        if (reply && reply !== (t.adminReply || "")) {
+          ticketPayload.lastAdminReplyAt = serverTimestamp();
+          ticketPayload.chatHistory = arrayUnion({ text: reply, who: "admin", createdAt: new Date().toISOString() });
+        }
+        if (status === "Resolved") {
+          ticketPayload.resolutionNote = reply || t.resolutionNote || "Resolved by administrator";
+          ticketPayload.resolvedAt = serverTimestamp();
+        }
         await updateDoc(doc(db, "support_tickets", ticketId), ticketPayload);
         if (reactivate) {
           const student = state.collections.users.find(x => x.id === t.studentUid);
@@ -1465,11 +1543,11 @@
           await updateDoc(doc(db, "users", t.studentUid), { status: "Active", previousSuspensionReason: student.suspensionReason || "", suspensionReason: "", suspendedAt: null, suspendedBy: "", reactivatedAt: serverTimestamp(), reactivatedBy: state.user?.email || "Super Admin", reactivationTicketNo: t.ticketNo || ticketId, updatedAt: serverTimestamp() });
           await logAdminAction("REACTIVATE_AFTER_SUPPORT_RESOLUTION", "SUPPORT_TICKETS", ticketId, "SUCCESS", { ticketNo: t.ticketNo || ticketId, studentUid: t.studentUid, previousSuspensionReason: student.suspensionReason || "" });
         }
-        await logAdminAction(status === "Resolved" ? "RESOLVE_SUPPORT_TICKET" : "UPDATE_SUPPORT_TICKET", "SUPPORT_TICKETS", ticketId, "SUCCESS", { ticketNo: t.ticketNo || ticketId, status, reactivate });
+        await logAdminAction(status === "Resolved" ? "RESOLVE_SUPPORT_TICKET" : "UPDATE_SUPPORT_TICKET", "SUPPORT_TICKETS", ticketId, "SUCCESS", { ticketNo: t.ticketNo || ticketId, status, priority, reactivate });
         closeModal();
         await syncAllFirestoreCollections("Updating Ticket and Student Account...");
         renderCurrentRoute();
-        showToast(reactivate ? "Ticket resolved and student account reactivated." : `Ticket ${t.ticketNo || ""} updated.`, "success");
+        showToast(reactivate ? "Ticket resolved and student account reactivated." : "Support ticket updated.", "success");
       }, { title: "Saving Support Ticket", message: "Updating ticket and related account records..." });
     };
 
