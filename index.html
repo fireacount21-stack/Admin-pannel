@@ -778,7 +778,7 @@
       // without resurrecting Cancelled or Draft exams.
       let anyUpdated = false;
 
-      for (const ex of examsList) {
+      for (const ex of (state.collections.exams || [])) {
         if (!ex?.id || ex.status === "Cancelled" || ex.status === "Draft") continue;
         const computedStatus = evaluateScheduledExamStatus(ex, nowMs);
         if (computedStatus && computedStatus !== ex.status) {
@@ -1491,6 +1491,7 @@
         </div>
         <div><b>Student:</b> ${escapeHtml(t.studentName || "Student")} · ${escapeHtml(t.studentEmail || "")}<br><b>Student ID:</b> ${escapeHtml(t.studentId || "-")} · <b>Class:</b> ${escapeHtml(t.studentClass || t.className || "-")} · <b>Roll:</b> ${escapeHtml(t.studentRollNumber || t.rollNumber || "-")}</div>
         <div><b>Category:</b> ${escapeHtml(t.category || t.ticketType || "Other")}<br><b>Subject:</b> ${escapeHtml(t.subject || "-")}<br><b>Language:</b> ${escapeHtml((t.language || "hi").toUpperCase())}</div>
+        ${t.isSuspensionAppeal ? `<div class="p-3 rounded-xl border border-amber-300 bg-amber-50 dark:bg-amber-950/20"><b>Account Suspension Review Details</b><p class="mt-1"><b>Suspension Reason:</b> ${escapeHtml(t.suspensionReason || "Not recorded")}</p><p class="mt-1"><b>Suspension Date:</b> ${escapeHtml(t.suspensionDateText ? new Date(t.suspensionDateText).toLocaleString() : "Not recorded")}</p><p class="mt-1 text-[#64748B]">Review the student's explanation before deciding whether to resolve the ticket and reactivate the account.</p></div>` : ""}
         <div><b>Student Conversation</b><div class="mt-2 p-3 rounded-xl border space-y-2 max-h-64 overflow-y-auto">${historyHtml}</div></div>
         <div><b>Original Issue Summary</b><p class="mt-1 p-3 rounded-xl bg-slate-50 dark:bg-slate-900 whitespace-pre-wrap">${escapeHtml(t.description || "No description provided.")}</p></div>
         ${isSuspended ? `<div class="p-3 rounded-xl border border-red-300 bg-red-50 dark:bg-red-950/20"><b class="text-[#DC4545]">Student account is suspended</b><p class="mt-1">Reason: ${escapeHtml(student.suspensionReason || "No reason recorded")}</p><p class="mt-1 text-[#64748B]">Only reactivate after confirming the suspension-related issue has been corrected.</p></div>` : ""}
