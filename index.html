@@ -525,6 +525,7 @@
       { id: "live-monitoring", label: "Live Exam Monitoring", path: "/admin/live-monitoring", icon: "activity" },
       { id: "results", label: "Results & Analytics", path: "/admin/results", icon: "award" },
       { id: "materials", label: "Study Materials", path: "/admin/materials", icon: "folder-open" },
+      { id: "data-manager", label: "Firebase Data Manager", path: "/admin/data-manager", icon: "database" },
       { id: "notifications", label: "Notifications", path: "/admin/notifications", icon: "megaphone" },
       { id: "certificates", label: "Certificates", path: "/admin/certificates", icon: "badge-check" },
       { id: "levels", label: "Levels & Badges", path: "/admin/levels", icon: "trophy" },
@@ -968,6 +969,7 @@
         case "live-monitoring": renderLiveMonitoringModule(vp); break;
         case "results": renderResultsModule(vp); break;
         case "materials": renderStudyMaterialsModule(vp); break;
+        case "data-manager": renderFirebaseDataManagerModule(vp); break;
         case "notifications": renderNotificationsModule(vp); break;
         case "certificates": renderCertificatesModule(vp); break;
         case "levels": renderLevelsAndBadgesAdminModule(vp); break;
@@ -4174,63 +4176,204 @@
     };
 
     function renderStudyMaterialsModule(vp) {
-      const mats = state.collections.study_materials;
+      const mats = state.collections.study_materials || [];
       vp.innerHTML = `
-        <div class="flex items-center justify-between">
-          <div><h1 class="text-2xl font-extrabold">Study Materials</h1><p class="text-xs text-[#64748B]">Manage published study materials.</p></div>
-          <button type="button" onclick="openUploadMaterialModal()" class="px-4 py-2 rounded-xl bg-[#2563EB] text-white text-xs font-bold cursor-pointer">+ Upload Material</button>
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div><h1 class="text-2xl font-extrabold">Study Materials</h1><p class="text-xs text-[#64748B]">Upload class-wise PDF notes and publish them for students.</p></div>
+          <button type="button" onclick="openUploadMaterialModal()" class="px-4 py-2 rounded-xl bg-[#2563EB] text-white text-xs font-bold cursor-pointer">+ Upload PDF</button>
         </div>
-        <div class="bg-white dark:bg-[#101B32] border border-[#E2E8F0] dark:border-slate-800 rounded-2xl p-5 shadow-sm">
-          ${renderSimpleTable(["Title", "Class", "Subject", "Status"], mats.map((m) => [m.title, m.className, m.subjectName, m.status]), "No study materials yet.")}
+        <div class="bg-white dark:bg-[#101B32] border border-[#E2E8F0] dark:border-slate-800 rounded-2xl p-5 shadow-sm overflow-x-auto">
+          <div class="font-bold text-sm mb-3">Uploaded Study Materials (${mats.length})</div>
+          ${mats.length ? `<table class="w-full text-xs text-left min-w-[620px]"><thead><tr class="border-b dark:border-slate-700 text-[#64748B]"><th class="py-3 px-2">PDF Title</th><th class="py-3 px-2">Class</th><th class="py-3 px-2">Subject</th><th class="py-3 px-2">Status</th><th class="py-3 px-2">PDF</th></tr></thead><tbody>${mats.map((m) => `<tr class="border-b dark:border-slate-800"><td class="py-3 px-2 font-semibold">${escapeHtml(m.title || "Untitled")}</td><td class="py-3 px-2">${escapeHtml(m.className || "-")}</td><td class="py-3 px-2">${escapeHtml(m.subjectName || "-")}</td><td class="py-3 px-2">${statusBadge(m.status || "Published")}</td><td class="py-3 px-2">${m.fileUrl ? `<a href="${escapeHtml(m.fileUrl)}" target="_blank" rel="noopener noreferrer" class="text-[#2563EB] font-bold underline">Open PDF</a>` : `<span class="text-red-500">No PDF</span>`}</td></tr>`).join("")}</tbody></table>` : `<div class="py-8 text-center text-xs text-[#64748B]">No study PDFs uploaded yet. Use “Upload PDF” to add the first material.</div>`}
         </div>
       `;
     }
 
     window.openUploadMaterialModal = () => {
-      openModal("Upload Study Material", `
+      // Use only classes already present on registered STUDENT accounts.
+      const registeredClasses = getRegisteredStudentClasses();
+      if (!registeredClasses.length) {
+        return showToast("No registered student classes found. Register students with their class first.", "warning");
+      }
+      const classOptions = registeredClasses.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("");
+      openModal("Upload Study Material PDF", `
         <div class="space-y-3">
-          <div><label class="text-xs font-semibold">Title *</label><input id="mat-title" class="w-full mt-1 px-3 py-2 rounded-lg border dark:bg-slate-900 dark:border-slate-700" /></div>
-          <div class="grid grid-cols-2 gap-3">
-            <div><label class="text-xs font-semibold">Class</label><input id="mat-class" class="w-full mt-1 px-3 py-2 rounded-lg border dark:bg-slate-900 dark:border-slate-700" /></div>
-            <div><label class="text-xs font-semibold">Subject</label><input id="mat-sub" class="w-full mt-1 px-3 py-2 rounded-lg border dark:bg-slate-900 dark:border-slate-700" /></div>
+          <div><label for="mat-title" class="text-xs font-semibold">PDF Title *</label><input id="mat-title" maxlength="120" placeholder="e.g. Chapter 1 - Introduction" class="w-full mt-1 px-3 py-2 rounded-lg border dark:bg-slate-900 dark:border-slate-700" /></div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div><label for="mat-class" class="text-xs font-semibold">Select Registered Student Class *</label><select id="mat-class" required class="w-full mt-1 px-3 py-2 rounded-lg border dark:bg-slate-900 dark:border-slate-700"><option value="">Choose registered class</option>${classOptions}</select><p class="text-[10px] text-[#64748B] mt-1">Classes are loaded automatically from registered student profiles.</p></div>
+            <div><label for="mat-sub" class="text-xs font-semibold">Subject *</label><input id="mat-sub" required maxlength="80" placeholder="e.g. Science / Mathematics" class="w-full mt-1 px-3 py-2 rounded-lg border dark:bg-slate-900 dark:border-slate-700" /></div>
           </div>
-          <div><label class="text-xs font-semibold">File</label><input id="mat-file" type="file" class="w-full mt-1 px-3 py-2 rounded-lg border dark:bg-slate-900 dark:border-slate-700" /></div>
+          <div><label for="mat-file" class="text-xs font-semibold">Choose PDF File *</label><input id="mat-file" type="file" accept="application/pdf,.pdf" required class="w-full mt-1 px-3 py-2 rounded-lg border dark:bg-slate-900 dark:border-slate-700" /><p class="text-[11px] text-[#64748B] mt-1">PDF only • Maximum file size: 15 MB</p></div>
+          <div class="rounded-lg bg-blue-50 dark:bg-blue-950/30 text-blue-700 dark:text-blue-300 p-3 text-[11px]">The class list comes automatically from registered students. After publishing, the Student Panel should show this PDF only to students whose registered class matches.</div>
         </div>`,
-        `<button id="save-mat-btn" type="button" onclick="saveStudyMaterial()" class="px-4 py-2 rounded-lg bg-[#2563EB] text-white text-xs font-bold cursor-pointer">Upload &amp; Publish</button>`
+        `<button id="save-mat-btn" type="button" onclick="saveStudyMaterial()" class="px-4 py-2 rounded-lg bg-[#2563EB] text-white text-xs font-bold cursor-pointer">Upload &amp; Publish PDF</button>`
       );
     };
 
     window.saveStudyMaterial = async () => {
       if (busyLocks.has("saveStudyMaterial")) return;
-      const title = document.getElementById("mat-title").value.trim();
-      const file = document.getElementById("mat-file").files?.[0];
-      if (!title) return showToast("Title is required.", "danger");
+      const titleEl = document.getElementById("mat-title");
+      const classEl = document.getElementById("mat-class");
+      const subjectEl = document.getElementById("mat-sub");
+      const fileEl = document.getElementById("mat-file");
+      const title = titleEl?.value.trim() || "";
+      const className = classEl?.value || "";
+      const subjectName = subjectEl?.value.trim() || "";
+      const file = fileEl?.files?.[0];
+      if (!title || !className || !subjectName || !file) return showToast("Please enter the title, choose class and subject, and select a PDF file.", "danger");
+      if (file.type !== "application/pdf" && !file.name.toLowerCase().endsWith(".pdf")) return showToast("Only PDF files are allowed.", "danger");
+      if (file.size > 15 * 1024 * 1024) return showToast("PDF must be 15 MB or smaller.", "danger");
+      const registeredClassesNow = getRegisteredStudentClasses();
+      if (!registeredClassesNow.some((c) => c.toLowerCase() === className.toLowerCase())) return showToast("Please select a class that belongs to a registered student.", "danger");
+      if ((state.user?.email || "").trim().toLowerCase() !== SUPER_ADMIN_EMAIL) return showToast("Only the authorized Super Admin can upload study materials.", "danger");
       busyLocks.add("saveStudyMaterial");
+      const saveBtn = document.getElementById("save-mat-btn");
+      if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = "Uploading PDF..."; }
       try {
         await runFirebaseOperation(async () => {
-          let fileUrl = "";
-          if (file) {
-            const sRef = storageRef(storage, `study_materials/${Date.now()}_${file.name}`);
-            await uploadBytes(sRef, file);
-            fileUrl = await getDownloadURL(sRef);
-          }
-          const ref = await addDoc(collection(db, "study_materials"), {
+          const safeFileName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
+          const storagePath = `study_materials/${className.replace(/\s+/g, "_")}/${Date.now()}_${safeFileName}`;
+          const sRef = storageRef(storage, storagePath);
+          await uploadBytes(sRef, file, { contentType: "application/pdf", customMetadata: { title, className, subjectName, uploadedBy: state.user.uid } });
+          const fileUrl = await getDownloadURL(sRef);
+          const materialRef = await addDoc(collection(db, "study_materials"), {
             title,
-            className: document.getElementById("mat-class").value.trim(),
-            subjectName: document.getElementById("mat-sub").value.trim(),
+            className,
+            subjectName,
+            fileName: file.name,
+            filePath: storagePath,
             fileUrl,
+            fileType: "application/pdf",
+            fileSize: file.size,
             status: "Published",
+            uploadedBy: state.user.uid,
+            uploadedByEmail: state.user.email,
             createdAt: serverTimestamp()
           });
-          await logAdminAction("UPLOAD_MATERIAL", "MATERIALS", ref.id);
+          await logAdminAction("UPLOAD_MATERIAL_PDF", "MATERIALS", materialRef.id, "SUCCESS", { title, className, subjectName, fileName: file.name });
           closeModal();
-          await syncAllFirestoreCollections("Loading Materials...");
+          await syncAllFirestoreCollections("Loading Study Materials...");
           renderCurrentRoute();
-          showToast("Study material saved.", "success");
-        }, { title: "Uploading Material", message: "Saving Data to Firestore..." });
+          showToast("PDF uploaded and published successfully.", "success");
+        }, { title: "Uploading Study PDF", message: "Uploading PDF to Firebase Storage and saving its details to Firestore..." });
       } finally {
         busyLocks.delete("saveStudyMaterial");
       }
+    };
+
+    // =========================================================================
+    // FIREBASE DATA MANAGER
+    // NOTE: Browser-side export covers records loaded into this Admin session.
+    // Exact project-wide usage and destructive project cleanup require a
+    // privileged server-side Cloud Function; never perform project-wide deletion
+    // directly from an HTML client.
+    // =========================================================================
+    function getLoadedFirebaseSnapshotStats() {
+      const collections = state.collections || {};
+      const recordCounts = {};
+      let totalRecords = 0;
+      let serialized = "";
+      Object.entries(collections).forEach(([name, value]) => {
+        if (Array.isArray(value)) {
+          recordCounts[name] = value.length;
+          totalRecords += value.length;
+        } else if (name === "settings" && value && typeof value === "object") {
+          recordCounts[name] = 1;
+        }
+      });
+      try { serialized = JSON.stringify(collections); } catch (_) { serialized = ""; }
+      const bytes = new Blob([serialized]).size;
+      return { recordCounts, totalRecords, bytes, mb: bytes / (1024 * 1024), gb: bytes / (1024 ** 3) };
+    }
+
+    function renderFirebaseDataManagerModule(vp) {
+      const stats = getLoadedFirebaseSnapshotStats();
+      const gbText = stats.gb.toFixed(6);
+      const mbText = stats.mb.toFixed(3);
+      vp.innerHTML = `
+        <div class="space-y-6">
+          <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div><h1 class="text-2xl font-extrabold">Firebase Data Manager</h1>
+              <p class="text-xs text-[#64748B] mt-1">Backup, inspect loaded records and manage EXAMORA data safely.</p></div>
+            <button type="button" onclick="refreshDataManagerView()" class="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#2563EB] text-white text-xs font-bold"><i data-lucide="refresh-cw" class="w-4 h-4"></i> Refresh View</button>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
+            <div class="bg-white dark:bg-[#101B32] border border-[#E2E8F0] dark:border-slate-800 rounded-2xl p-5">
+              <div class="text-xs text-[#64748B] font-semibold">Loaded Firestore Records</div>
+              <div class="text-3xl font-extrabold mt-2">${stats.totalRecords.toLocaleString()}</div>
+              <div class="text-[11px] text-[#64748B] mt-1">Records currently loaded in this Admin session</div>
+            </div>
+            <div class="bg-white dark:bg-[#101B32] border border-[#E2E8F0] dark:border-slate-800 rounded-2xl p-5">
+              <div class="text-xs text-[#64748B] font-semibold">Loaded Snapshot Size (Estimate)</div>
+              <div class="text-3xl font-extrabold mt-2">${mbText} MB</div>
+              <div class="text-[11px] text-[#64748B] mt-1">${gbText} GB · JSON size of loaded records only</div>
+            </div>
+            <div class="bg-white dark:bg-[#101B32] border border-amber-300 dark:border-amber-800 rounded-2xl p-5">
+              <div class="text-xs text-amber-700 dark:text-amber-300 font-semibold">Actual Firebase Project Usage</div>
+              <div class="text-xl font-extrabold mt-2">Not available in HTML</div>
+              <div class="text-[11px] text-[#64748B] mt-1">Requires a secure server-side usage function for Firestore + Storage.</div>
+            </div>
+          </div>
+          <div class="bg-white dark:bg-[#101B32] border border-[#E2E8F0] dark:border-slate-800 rounded-2xl p-5">
+            <div class="flex items-center justify-between gap-3 mb-4"><h2 class="font-extrabold">Collection Summary</h2><span class="text-[10px] text-[#64748B]">Loaded snapshot</span></div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+              ${Object.entries(stats.recordCounts).map(([name,count]) => `<div class="flex items-center justify-between gap-3 rounded-xl bg-slate-50 dark:bg-slate-900/60 px-3 py-2.5"><span class="text-xs font-medium">${escapeHtml(name)}</span><span class="text-xs font-extrabold tabular-nums">${Number(count).toLocaleString()}</span></div>`).join("")}
+            </div>
+          </div>
+          <div class="bg-white dark:bg-[#101B32] border border-[#E2E8F0] dark:border-slate-800 rounded-2xl p-5 space-y-3">
+            <h2 class="font-extrabold">Backup & Export</h2>
+            <p class="text-xs text-[#64748B]">Downloads the records already loaded by this Admin Panel. For a complete project backup, Authentication users and Storage files need a separate Admin SDK backup process.</p>
+            <div class="flex flex-wrap gap-2">
+              <button type="button" onclick="downloadExamoraLoadedBackup()" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-bold"><i data-lucide="download" class="w-4 h-4"></i> Download JSON Backup</button>
+              <button type="button" onclick="downloadExamoraLoadedCsv()" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-[#CBD5E1] dark:border-slate-700 text-xs font-bold"><i data-lucide="file-spreadsheet" class="w-4 h-4"></i> Download CSV Summary</button>
+            </div>
+          </div>
+          <div class="bg-white dark:bg-[#101B32] border border-red-300 dark:border-red-900 rounded-2xl p-5 space-y-3">
+            <div class="flex items-center gap-2 text-red-600 dark:text-red-400"><i data-lucide="shield-alert" class="w-5 h-5"></i><h2 class="font-extrabold">Complete Firebase Cleanup</h2></div>
+            <p class="text-xs text-[#64748B]">A true full cleanup must separately handle Firestore documents, Storage objects and Firebase Authentication accounts. This cannot safely or completely be done by a standalone HTML page. A protected Cloud Function using Firebase Admin SDK must be deployed first.</p>
+            <button type="button" disabled class="px-4 py-2.5 rounded-xl bg-red-600/40 text-white text-xs font-bold cursor-not-allowed">Full Cleanup — Backend Required</button>
+            <p class="text-[11px] text-red-600 dark:text-red-400 font-semibold">Cleanup is intentionally disabled; no data will be deleted from this page.</p>
+          </div>
+        </div>`;
+      lucide.createIcons();
+    }
+
+    window.refreshDataManagerView = () => {
+      renderFirebaseDataManagerModule(document.getElementById("main-viewport"));
+      showToast("Loaded snapshot statistics refreshed. These are not total Firebase billing metrics.", "info");
+    };
+
+    window.downloadExamoraLoadedBackup = () => {
+      try {
+        const payload = {
+          app: "EXAMORA",
+          projectId: "examora-15120",
+          exportType: "loaded-admin-session-snapshot",
+          exportedAt: new Date().toISOString(),
+          note: "This backup includes only records successfully loaded in the current Admin Panel session. It does not include Firebase Authentication accounts or Storage file contents.",
+          collections: state.collections
+        };
+        const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json;charset=utf-8" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a"); a.href = url; a.download = `EXAMORA_loaded_backup_${new Date().toISOString().replace(/[:.]/g,"-")}.json`;
+        document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+        logAdminAction("EXPORT_LOADED_BACKUP", "data-manager", "ALL_LOADED", "SUCCESS", { recordCount: getLoadedFirebaseSnapshotStats().totalRecords });
+        showToast("Loaded-records JSON backup downloaded.", "success");
+      } catch (err) { console.error(err); showToast("Backup download failed: " + (err.message || "Unknown error"), "danger"); }
+    };
+
+    window.downloadExamoraLoadedCsv = () => {
+      try {
+        const stats = getLoadedFirebaseSnapshotStats();
+        const rows = [["Collection","Loaded Records"], ...Object.entries(stats.recordCounts)];
+        const csv = rows.map(row => row.map(v => `"${String(v ?? "").replace(/"/g, '""')}"`).join(",")).join("\r\n");
+        const blob = new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8" });
+        const url = URL.createObjectURL(blob); const a = document.createElement("a");
+        a.href = url; a.download = `EXAMORA_collection_summary_${new Date().toISOString().slice(0,10)}.csv`;
+        document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+        logAdminAction("EXPORT_COLLECTION_CSV", "data-manager", "COLLECTION_SUMMARY", "SUCCESS");
+        showToast("Collection summary CSV downloaded.", "success");
+      } catch (err) { console.error(err); showToast("CSV download failed: " + (err.message || "Unknown error"), "danger"); }
     };
 
     function renderNotificationsModule(vp) {
