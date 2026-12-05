@@ -397,6 +397,8 @@
     }
 
     const selectedQuestionBankIds = new Set();
+    const questionBankFilters = { className: "", subjectName: "" };
+    window.questionBankFilters = questionBankFilters;
 
     const state = {
       user: null,
@@ -1837,7 +1839,15 @@
     // MODULE 5 & 6: QUESTION BANK + FIXED 4-STEP QUESTION CREATION WIZARD
     // -------------------------------------------------------------------------
     function renderQuestionBankModule(vp) {
-      const questions = state.collections.questions;
+      const allQuestions = state.collections.questions || [];
+      const classOptions = Array.from(new Set(allQuestions.map(q => normalizeClass1To12(q.className)).filter(Boolean))).sort((a,b) => a.localeCompare(b, undefined, {numeric:true}));
+      const subjectOptions = Array.from(new Set(allQuestions
+        .filter(q => !questionBankFilters.className || normalizeClass1To12(q.className) === questionBankFilters.className)
+        .map(q => String(q.subjectName || q.subject || "").trim()).filter(Boolean))).sort((a,b) => a.localeCompare(b));
+      const questions = allQuestions.filter(q =>
+        (!questionBankFilters.className || normalizeClass1To12(q.className) === questionBankFilters.className) &&
+        (!questionBankFilters.subjectName || String(q.subjectName || q.subject || "").trim().toLowerCase() === questionBankFilters.subjectName.toLowerCase())
+      );
       vp.innerHTML = `
         <div class="flex flex-wrap items-center justify-between gap-4">
           <div>
@@ -1857,11 +1867,17 @@
           </div>
         </div>
 
-        <div class="bg-white dark:bg-[#101B32] border border-[#E2E8F0] dark:border-slate-800 rounded-2xl p-5 shadow-sm overflow-x-auto">
+        <div class="bg-white dark:bg-[#101B32] border border-[#E2E8F0] dark:border-slate-800 rounded-2xl p-5 shadow-sm space-y-4 overflow-x-auto">
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div><label class="text-xs font-bold">Filter by Class</label><select id="qb-class-filter" onchange="questionBankFilters.className=this.value; questionBankFilters.subjectName=''; renderCurrentRoute()" class="w-full mt-1 px-3 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700"><option value="">All Classes</option>${classOptions.map(c=>`<option value="${escapeHtml(c)}" ${questionBankFilters.className===c?'selected':''}>${escapeHtml(c)}</option>`).join("")}</select></div>
+            <div><label class="text-xs font-bold">Filter by Subject</label><select id="qb-subject-filter" onchange="questionBankFilters.subjectName=this.value; renderCurrentRoute()" class="w-full mt-1 px-3 py-2 rounded-xl border dark:bg-slate-900 dark:border-slate-700"><option value="">All Subjects</option>${subjectOptions.map(sub=>`<option value="${escapeHtml(sub)}" ${questionBankFilters.subjectName.toLowerCase()===sub.toLowerCase()?'selected':''}>${escapeHtml(sub)}</option>`).join("")}</select></div>
+            <div class="flex items-end"><button type="button" onclick="questionBankFilters.className=''; questionBankFilters.subjectName=''; renderCurrentRoute()" class="w-full px-3 py-2 rounded-xl border text-xs font-bold">Show All Questions / Reset</button></div>
+          </div>
+          <div class="text-[11px] text-[#64748B]">Showing ${questions.length} of ${allQuestions.length} questions. Filters only change the view; no question is deleted.</div>
           <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
             <label class="inline-flex items-center gap-2 text-xs font-bold cursor-pointer">
               <input id="question-bank-select-all" type="checkbox" onchange="toggleAllQuestionBankRows(this.checked)" class="w-4 h-4 accent-blue-600" />
-              Select All (${questions.length})
+              Select All (${questions.length} shown)
             </label>
             <div class="flex items-center gap-2">
               <span id="question-bank-selected-count" class="text-xs font-semibold text-[#64748B]">${selectedQuestionBankIds.size} selected</span>
@@ -1918,7 +1934,10 @@
     };
 
     window.toggleAllQuestionBankRows = (checked) => {
-      const questions = state.collections.questions || [];
+      const questions = (state.collections.questions || []).filter(q =>
+        (!questionBankFilters.className || normalizeClass1To12(q.className) === questionBankFilters.className) &&
+        (!questionBankFilters.subjectName || String(q.subjectName || q.subject || "").trim().toLowerCase() === questionBankFilters.subjectName.toLowerCase())
+      );
       if (checked) questions.forEach((q) => selectedQuestionBankIds.add(q.id));
       else questions.forEach((q) => selectedQuestionBankIds.delete(q.id));
       renderCurrentRoute();
@@ -3321,6 +3340,22 @@
           updatePayload.cancelledAt = serverTimestamp();
         }
         await updateDoc(doc(db, "exams", id), updatePayload);
+        if (["Cancelled", "Draft", "Completed"].includes(status)) {
+          const examRecord = (state.collections.exams || []).find(ex => ex.id === id);
+          const ids = Array.from(new Set(examRecord?.questionIds || []));
+          for (let i = 0; i < ids.length; i += 450) {
+            const batch = writeBatch(db);
+            let writes = 0;
+            for (const qid of ids.slice(i, i + 450)) {
+              const qSnap = await getDoc(doc(db, "questions", qid));
+              if (qSnap.exists() && qSnap.data().usedInExamId === id) {
+                batch.update(doc(db, "questions", qid), { isEnabled: true, usedInExamId: "", usedInExamTitle: "", usedAt: null, updatedAt: serverTimestamp() });
+                writes++;
+              }
+            }
+            if (writes) await batch.commit();
+          }
+        }
         await logAdminAction(`EXAM_${status.toUpperCase()}`, "EXAMS", id);
         await syncAllFirestoreCollections("Loading Exams...");
         renderCurrentRoute();
@@ -3663,6 +3698,25 @@
       return "";
     }
 
+    async function refreshSelectedQuestionDocs(questionIds) {
+      const uniqueIds = Array.from(new Set(questionIds || []));
+      const fresh = new Map();
+      for (let i = 0; i < uniqueIds.length; i += 10) {
+        const group = uniqueIds.slice(i, i + 10);
+        const snaps = await Promise.all(group.map(id => getDoc(doc(db, "questions", id))));
+        snaps.forEach((snap, idx) => {
+          if (snap.exists()) {
+            const data = { id: snap.id, ...snap.data() };
+            fresh.set(snap.id, data);
+            const localIndex = (state.collections.questions || []).findIndex(q => q.id === snap.id);
+            if (localIndex >= 0) state.collections.questions[localIndex] = data;
+            else state.collections.questions.push(data);
+          }
+        });
+      }
+      return fresh;
+    }
+
     window.saveBuiltExam = async (requestedStatus) => {
       if (busyLocks.has("saveBuiltExam")) return;
       if ((state.user?.email || "").trim().toLowerCase() !== SUPER_ADMIN_EMAIL) {
@@ -3675,6 +3729,14 @@
         ? "Cancelled"
         : (requestedStatus === "Draft" ? "Draft" : "Scheduled");
 
+      // Read the selected questions directly from Firestore before validating. This prevents
+      // stale Admin Panel cache from incorrectly reporting an ENABLED question as disabled.
+      try {
+        if (finalStatus === "Scheduled") await refreshSelectedQuestionDocs(d.questionIds || []);
+      } catch (refreshError) {
+        console.error("Question availability refresh failed:", refreshError);
+        return showToast("Could not verify question availability from Firebase. Please refresh and try again.", "danger");
+      }
       const validationErr = validateExamScheduleAndBuilder(finalStatus);
       if (validationErr) {
         state.examBuilderError = validationErr;
@@ -3744,28 +3806,41 @@
             });
           }
 
-          // Lock every question used by a scheduled exam. Questions remain in Firestore;
-          // only their availability flag changes, so existing exams never lose their paper.
-          if (finalStatus === "Scheduled" && docId) {
-            const previousExam = (state.collections.exams || []).find(ex => ex.id === docId);
-            const previousIds = new Set(previousExam?.questionIds || []);
-            const selectedIds = new Set(uniqueQIds);
-            const questionStatusBatch = writeBatch(db);
-            let questionStatusChanges = 0;
-            for (const oldId of previousIds) {
-              if (!selectedIds.has(oldId)) {
-                const oldQ = (state.collections.questions || []).find(q => q.id === oldId);
-                if (oldQ?.usedInExamId === docId) {
-                  questionStatusBatch.update(doc(db, "questions", oldId), { isEnabled: true, usedInExamId: "", usedInExamTitle: "", usedAt: null, updatedAt: serverTimestamp() });
-                  questionStatusChanges++;
-                }
+          // Keep question availability synchronized with this exam's current questionIds.
+          // Release only questions previously owned by this exam; never unlock another exam's questions.
+          const previousExam = (state.collections.exams || []).find(ex => ex.id === docId);
+          const previousIds = new Set(previousExam?.questionIds || []);
+          const selectedIds = new Set(uniqueQIds);
+          const questionWrites = [];
+
+          for (const oldId of previousIds) {
+            if (finalStatus !== "Scheduled" || !selectedIds.has(oldId)) {
+              const oldQ = await getDoc(doc(db, "questions", oldId));
+              if (oldQ.exists() && oldQ.data().usedInExamId === docId) {
+                questionWrites.push({ id: oldId, payload: { isEnabled: true, usedInExamId: "", usedInExamTitle: "", usedAt: null, updatedAt: serverTimestamp() } });
               }
             }
+          }
+
+          if (finalStatus === "Scheduled") {
             for (const qid of uniqueQIds) {
-              questionStatusBatch.update(doc(db, "questions", qid), { isEnabled: false, usedInExamId: docId, usedInExamTitle: basePayload.title, usedAt: serverTimestamp(), updatedAt: serverTimestamp() });
-              questionStatusChanges++;
+              const qSnap = await getDoc(doc(db, "questions", qid));
+              if (!qSnap.exists()) throw new Error(`Question ${qid} no longer exists. Refresh Question Bank.`);
+              const qData = qSnap.data();
+              if (qData.usedInExamId && qData.usedInExamId !== docId) {
+                throw new Error(`Question is already reserved by another exam (${qData.usedInExamTitle || qData.usedInExamId}).`);
+              }
+              if (qData.isEnabled === false && qData.usedInExamId !== docId) {
+                throw new Error("A selected question is disabled in Firebase. Enable it in Question Bank and retry.");
+              }
+              questionWrites.push({ id: qid, payload: { isEnabled: false, usedInExamId: docId, usedInExamTitle: basePayload.title, usedAt: serverTimestamp(), updatedAt: serverTimestamp() } });
             }
-            if (questionStatusChanges) await questionStatusBatch.commit();
+          }
+
+          for (let i = 0; i < questionWrites.length; i += 450) {
+            const statusBatch = writeBatch(db);
+            questionWrites.slice(i, i + 450).forEach(item => statusBatch.update(doc(db, "questions", item.id), item.payload));
+            await statusBatch.commit();
           }
 
           state.editingExamId = null;
