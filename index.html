@@ -300,6 +300,8 @@
     const db = getFirestore(app);
     const storage = getStorage(app);
     const functions = getFunctions(app);
+    // Server-side, authenticated project overview (requires deployed callable function).
+    const getFirebaseProjectOverview = httpsCallable(functions, "getFirebaseProjectOverview");
 
     // =========================================================================
     // 1. GLOBAL FIREBASE / FIRESTORE LOADING CONTROLLER (Reference Counted)
@@ -4294,53 +4296,88 @@
         <div class="space-y-6">
           <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
             <div><h1 class="text-2xl font-extrabold">Firebase Data Manager</h1>
-              <p class="text-xs text-[#64748B] mt-1">Backup, inspect loaded records and manage EXAMORA data safely.</p></div>
-            <button type="button" onclick="refreshDataManagerView()" class="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#2563EB] text-white text-xs font-bold"><i data-lucide="refresh-cw" class="w-4 h-4"></i> Refresh View</button>
+              <p class="text-xs text-[#64748B] mt-1">Live project overview from the EXAMORA Firebase backend.</p></div>
+            <button type="button" onclick="refreshDataManagerView()" class="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#2563EB] text-white text-xs font-bold"><i data-lucide="refresh-cw" class="w-4 h-4"></i> Refresh Live Data</button>
           </div>
-          <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
+          <div class="bg-white dark:bg-[#101B32] border border-emerald-300 dark:border-emerald-900 rounded-2xl p-5 space-y-3">
+            <div class="flex items-center justify-between gap-3"><h2 class="font-extrabold">Live Firebase Project Data</h2><span id="live-firebase-status" class="text-[10px] font-bold text-amber-600">Connecting…</span></div>
+            <p class="text-xs text-[#64748B]">These values are requested from a protected Firebase Admin SDK function, not calculated from records loaded in this browser.</p>
+            <div id="live-firebase-error" class="hidden rounded-xl bg-red-50 text-red-700 dark:bg-red-950/40 dark:text-red-300 p-3 text-xs"></div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+              <div class="rounded-xl bg-slate-50 dark:bg-slate-900/60 p-4"><div class="text-xs text-[#64748B]">Firestore Documents</div><div id="live-firestore-total" class="text-2xl font-extrabold mt-2">—</div></div>
+              <div class="rounded-xl bg-slate-50 dark:bg-slate-900/60 p-4"><div class="text-xs text-[#64748B]">Storage Files</div><div id="live-storage-files" class="text-2xl font-extrabold mt-2">—</div></div>
+              <div class="rounded-xl bg-slate-50 dark:bg-slate-900/60 p-4"><div class="text-xs text-[#64748B]">Storage Used</div><div id="live-storage-size" class="text-2xl font-extrabold mt-2">—</div></div>
+              <div class="rounded-xl bg-slate-50 dark:bg-slate-900/60 p-4"><div class="text-xs text-[#64748B]">Authentication Users</div><div id="live-auth-users" class="text-2xl font-extrabold mt-2">—</div></div>
+            </div>
+            <div><h3 class="font-bold text-sm mb-2">Live Collection Counts</h3><div id="live-collection-counts" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2"><div class="text-xs text-[#64748B]">Waiting for secure backend response…</div></div></div>
+            <p id="live-firebase-updated" class="text-[10px] text-[#64748B]"></p>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div class="bg-white dark:bg-[#101B32] border border-[#E2E8F0] dark:border-slate-800 rounded-2xl p-5">
-              <div class="text-xs text-[#64748B] font-semibold">Loaded Firestore Records</div>
+              <div class="text-xs text-[#64748B] font-semibold">Loaded Admin Session Records</div>
               <div class="text-3xl font-extrabold mt-2">${stats.totalRecords.toLocaleString()}</div>
-              <div class="text-[11px] text-[#64748B] mt-1">Records currently loaded in this Admin session</div>
+              <div class="text-[11px] text-[#64748B] mt-1">Browser snapshot only; not the project-wide total.</div>
             </div>
             <div class="bg-white dark:bg-[#101B32] border border-[#E2E8F0] dark:border-slate-800 rounded-2xl p-5">
               <div class="text-xs text-[#64748B] font-semibold">Loaded Snapshot Size (Estimate)</div>
               <div class="text-3xl font-extrabold mt-2">${mbText} MB</div>
-              <div class="text-[11px] text-[#64748B] mt-1">${gbText} GB · JSON size of loaded records only</div>
-            </div>
-            <div class="bg-white dark:bg-[#101B32] border border-amber-300 dark:border-amber-800 rounded-2xl p-5">
-              <div class="text-xs text-amber-700 dark:text-amber-300 font-semibold">Actual Firebase Project Usage</div>
-              <div class="text-xl font-extrabold mt-2">Not available in HTML</div>
-              <div class="text-[11px] text-[#64748B] mt-1">Requires a secure server-side usage function for Firestore + Storage.</div>
-            </div>
-          </div>
-          <div class="bg-white dark:bg-[#101B32] border border-[#E2E8F0] dark:border-slate-800 rounded-2xl p-5">
-            <div class="flex items-center justify-between gap-3 mb-4"><h2 class="font-extrabold">Collection Summary</h2><span class="text-[10px] text-[#64748B]">Loaded snapshot</span></div>
-            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
-              ${Object.entries(stats.recordCounts).map(([name,count]) => `<div class="flex items-center justify-between gap-3 rounded-xl bg-slate-50 dark:bg-slate-900/60 px-3 py-2.5"><span class="text-xs font-medium">${escapeHtml(name)}</span><span class="text-xs font-extrabold tabular-nums">${Number(count).toLocaleString()}</span></div>`).join("")}
+              <div class="text-[11px] text-[#64748B] mt-1">${gbText} GB · JSON size of loaded records only.</div>
             </div>
           </div>
           <div class="bg-white dark:bg-[#101B32] border border-[#E2E8F0] dark:border-slate-800 rounded-2xl p-5 space-y-3">
             <h2 class="font-extrabold">Backup & Export</h2>
-            <p class="text-xs text-[#64748B]">Downloads the records already loaded by this Admin Panel. For a complete project backup, Authentication users and Storage files need a separate Admin SDK backup process.</p>
+            <p class="text-xs text-[#64748B]">These buttons export only records already loaded by this Admin Panel session. They are not a full project backup.</p>
             <div class="flex flex-wrap gap-2">
-              <button type="button" onclick="downloadExamoraLoadedBackup()" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-bold"><i data-lucide="download" class="w-4 h-4"></i> Download JSON Backup</button>
-              <button type="button" onclick="downloadExamoraLoadedCsv()" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-[#CBD5E1] dark:border-slate-700 text-xs font-bold"><i data-lucide="file-spreadsheet" class="w-4 h-4"></i> Download CSV Summary</button>
+              <button type="button" onclick="downloadExamoraLoadedBackup()" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-bold"><i data-lucide="download" class="w-4 h-4"></i> Download Loaded JSON</button>
+              <button type="button" onclick="downloadExamoraLoadedCsv()" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-[#CBD5E1] dark:border-slate-700 text-xs font-bold"><i data-lucide="file-spreadsheet" class="w-4 h-4"></i> Download Loaded CSV</button>
             </div>
           </div>
           <div class="bg-white dark:bg-[#101B32] border border-red-300 dark:border-red-900 rounded-2xl p-5 space-y-3">
             <div class="flex items-center gap-2 text-red-600 dark:text-red-400"><i data-lucide="shield-alert" class="w-5 h-5"></i><h2 class="font-extrabold">Complete Firebase Cleanup</h2></div>
-            <p class="text-xs text-[#64748B]">A true full cleanup must separately handle Firestore documents, Storage objects and Firebase Authentication accounts. This cannot safely or completely be done by a standalone HTML page. A protected Cloud Function using Firebase Admin SDK must be deployed first.</p>
-            <button type="button" disabled class="px-4 py-2.5 rounded-xl bg-red-600/40 text-white text-xs font-bold cursor-not-allowed">Full Cleanup — Backend Required</button>
-            <p class="text-[11px] text-red-600 dark:text-red-400 font-semibold">Cleanup is intentionally disabled; no data will be deleted from this page.</p>
+            <p class="text-xs text-[#64748B]">Project-wide deletion remains disabled. It needs a separately reviewed, protected backend workflow and a verified backup. This page will not delete your Firebase data.</p>
+            <button type="button" disabled class="px-4 py-2.5 rounded-xl bg-red-600/40 text-white text-xs font-bold cursor-not-allowed">Cleanup Disabled for Safety</button>
           </div>
         </div>`;
       lucide.createIcons();
+      loadLiveFirebaseProjectOverview();
     }
+
+    window.loadLiveFirebaseProjectOverview = async () => {
+      const status = document.getElementById("live-firebase-status");
+      const errorBox = document.getElementById("live-firebase-error");
+      if (!status) return;
+      status.textContent = "Loading live data…";
+      status.className = "text-[10px] font-bold text-amber-600";
+      if (errorBox) { errorBox.classList.add("hidden"); errorBox.textContent = ""; }
+      try {
+        if (!auth.currentUser) throw new Error("Please sign in again as the authorized Super Admin.");
+        const result = await getFirebaseProjectOverview({});
+        const data = result.data || {};
+        const fmt = (n) => Number(n || 0).toLocaleString();
+        const size = Number(data.storageBytes || 0);
+        const sizeText = size >= 1024 ** 3 ? (size / 1024 ** 3).toFixed(3) + " GB" : size >= 1024 ** 2 ? (size / 1024 ** 2).toFixed(2) + " MB" : (size / 1024).toFixed(1) + " KB";
+        document.getElementById("live-firestore-total").textContent = fmt(data.firestoreTotal);
+        document.getElementById("live-storage-files").textContent = fmt(data.storageFileCount);
+        document.getElementById("live-storage-size").textContent = sizeText;
+        document.getElementById("live-auth-users").textContent = fmt(data.authUserCount);
+        const counts = data.collections || {};
+        document.getElementById("live-collection-counts").innerHTML = Object.entries(counts).map(([name,count]) => `<div class="flex items-center justify-between gap-3 rounded-xl bg-slate-50 dark:bg-slate-900/60 px-3 py-2.5"><span class="text-xs font-medium">${escapeHtml(name)}</span><span class="text-xs font-extrabold tabular-nums">${fmt(count)}</span></div>`).join("") || '<div class="text-xs text-[#64748B]">No collection counts returned.</div>';
+        status.textContent = "Live data loaded";
+        status.className = "text-[10px] font-bold text-emerald-600";
+        document.getElementById("live-firebase-updated").textContent = "Last checked: " + new Date().toLocaleString() + " · Project: examora-15120";
+      } catch (err) {
+        console.error("Live Firebase overview failed:", err);
+        status.textContent = "Backend not connected";
+        status.className = "text-[10px] font-bold text-red-600";
+        if (errorBox) {
+          errorBox.textContent = (err?.message || "Could not load live Firebase data.") + " Deploy the companion Cloud Function and confirm Super Admin authorization.";
+          errorBox.classList.remove("hidden");
+        }
+      }
+    };
 
     window.refreshDataManagerView = () => {
       renderFirebaseDataManagerModule(document.getElementById("main-viewport"));
-      showToast("Loaded snapshot statistics refreshed. These are not total Firebase billing metrics.", "info");
     };
 
     window.downloadExamoraLoadedBackup = () => {
