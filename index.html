@@ -449,6 +449,7 @@
         className: "",
         subjectId: "",
         subjectName: "",
+        topicName: "",
         chapterId: "",
         questionIds: [],
         totalMarks: 0,
@@ -505,6 +506,8 @@
         selectedExamId: "",
         targetExaminationName: "",
         selectedClass: "",
+        selectedSubjectName: "",
+        defaultTopicName: "",
         isImporting: false,
         progressDone: 0,
         progressTotal: 0,
@@ -1892,11 +1895,12 @@
                   <td class="py-3 px-3">${escapeHtml(q.questionType || "MCQ")}</td>
                   <td class="py-3 px-3">${escapeHtml(q.difficulty || "Medium")}</td>
                   <td class="py-3 px-3 font-bold">+${q.marks || 1} / -${q.negativeMarks || 0}</td>
-                  <td class="py-3 px-3">${statusBadge(q.status || "Draft")}</td>
+                  <td class="py-3 px-3">${statusBadge(q.status || "Draft")}<div class="mt-1 text-[10px] ${q.isEnabled === false ? "text-[#DC4545]" : "text-[#16A36A]"}">${q.isEnabled === false ? `DISABLED${q.usedInExamTitle ? ` • Used: ${escapeHtml(q.usedInExamTitle)}` : ""}` : "ENABLED / AVAILABLE"}</div></td>
                   <td class="py-3 px-3 text-right space-x-1">
                     <button type="button" onclick="previewQuestionModal('${q.id}')" class="px-2 py-1 rounded bg-slate-200 dark:bg-slate-800 font-semibold cursor-pointer">Preview</button>
                     <button type="button" onclick="updateQuestionStatus('${q.id}', 'Approved')" class="px-2 py-1 rounded bg-[#16A36A]/15 text-[#16A36A] font-semibold cursor-pointer">Approve</button>
                     <button type="button" onclick="updateQuestionStatus('${q.id}', 'Published')" class="px-2 py-1 rounded bg-[#2563EB]/15 text-[#2563EB] font-semibold cursor-pointer">Publish</button>
+                    <button type="button" onclick="setQuestionEnabled('${q.id}', ${q.isEnabled === false ? "true" : "false"})" class="px-2 py-1 rounded ${q.isEnabled === false ? "bg-[#16A36A]/15 text-[#16A36A]" : "bg-amber-100 text-amber-800"} font-semibold cursor-pointer">${q.isEnabled === false ? "Enable" : "Disable"}</button>
                     <button type="button" onclick="deleteRecord('questions', '${q.id}', 'QUESTIONS')" class="px-2 py-1 rounded bg-[#DC4545]/15 text-[#DC4545] font-semibold cursor-pointer">Delete</button>
                   </td>
                 </tr>
@@ -1947,6 +1951,22 @@
       } finally {
         busyLocks.delete("bulkDeleteQuestions");
       }
+    };
+
+    window.setQuestionEnabled = async (id, enabled) => {
+      if ((state.user?.email || "").trim().toLowerCase() !== SUPER_ADMIN_EMAIL) return showToast("Only authorized Super Admin can change question availability.", "danger");
+      const q = (state.collections.questions || []).find(x => x.id === id);
+      if (!q) return showToast("Question not found. Refresh the Question Bank.", "danger");
+      if (!enabled && q.usedInExamId) {
+        return showToast("This question is already assigned to an exam. It will remain unavailable until you explicitly re-enable it.", "warning");
+      }
+      await runFirebaseOperation(async () => {
+        await updateDoc(doc(db, "questions", id), { isEnabled: !!enabled, ...(enabled ? { usedInExamId: "", usedInExamTitle: "", usedAt: null } : {}), updatedAt: serverTimestamp() });
+        await logAdminAction(enabled ? "ENABLE_QUESTION" : "DISABLE_QUESTION", "QUESTIONS", id);
+        await syncAllFirestoreCollections("Refreshing Question Availability...");
+        renderCurrentRoute();
+        showToast(enabled ? "Question enabled. It can be selected again." : "Question disabled.", "success");
+      }, { title: "Updating Question", message: "Updating question availability in Firestore..." });
     };
 
     window.updateQuestionStatus = async (id, status) => {
@@ -2385,6 +2405,8 @@
     window.onCsvTargetDetailsChange = () => {
       state.csvImport.targetExaminationName = (document.getElementById("csv-target-exam-name")?.value || "").trim();
       state.csvImport.selectedClass = (document.getElementById("csv-target-class")?.value || "").trim();
+      state.csvImport.selectedSubjectName = (document.getElementById("csv-target-subject")?.value || "").trim();
+      state.csvImport.defaultTopicName = (document.getElementById("csv-default-topic")?.value || "").trim();
     };
 
     window.revalidateCsvImportRows = () => {
@@ -2516,6 +2538,15 @@
               ${getRegisteredStudentClasses().length ? `<p class="mt-1 text-[10px] text-[#64748B]">Only classes with registered students are listed.</p>` : `<p class="mt-1 text-[10px] text-amber-600">No registered student classes found yet.</p>`}
             </div>
             <div>
+              <label class="font-bold">Question Subject / Topic Group *</label>
+              <input id="csv-target-subject" type="text" value="${escapeHtml(ci.selectedSubjectName || '')}" oninput="onCsvTargetDetailsChange()" placeholder="e.g. Hindi, GK, Zoology, Life Science" class="w-full mt-1 px-3 py-2.5 rounded-xl border bg-[#F4F7FC] dark:bg-slate-900 dark:border-slate-700 font-semibold" />
+              <p class="mt-1 text-[10px] text-[#64748B]">Exam schedule में यही subject चुनने पर इसी subject के questions दिखेंगे।</p>
+            </div>
+            <div>
+              <label class="font-bold">Default Topic Name (Optional)</label>
+              <input id="csv-default-topic" type="text" value="${escapeHtml(ci.defaultTopicName || '')}" oninput="onCsvTargetDetailsChange()" placeholder="e.g. Grammar, Microbiology, Indian History" class="w-full mt-1 px-3 py-2.5 rounded-xl border bg-[#F4F7FC] dark:bg-slate-900 dark:border-slate-700" />
+            </div>
+            <div>
               <label class="font-bold">Select CSV File *</label>
               <input id="official-csv-file-input" type="file" accept=".csv,text/csv" onchange="handleOfficialCsvFileSelected(this)" class="w-full mt-1 px-3 py-2 rounded-xl border bg-[#F4F7FC] dark:bg-slate-900 dark:border-slate-700" />
               ${ci.fileName ? `<div class="text-[11px] text-[#2563EB] font-semibold mt-1 truncate">File: ${escapeHtml(ci.fileName)}</div>` : ""}
@@ -2634,8 +2665,11 @@
       onCsvTargetDetailsChange();
       const targetExaminationName = (state.csvImport.targetExaminationName || "").trim();
       const selectedClass = (state.csvImport.selectedClass || "").trim();
+      const selectedSubjectName = (state.csvImport.selectedSubjectName || "").trim();
+      const defaultTopicName = (state.csvImport.defaultTopicName || "").trim();
       if (!targetExaminationName) return showToast("Please enter the Target Examination Name.", "warning");
       if (!getRegisteredStudentClasses().includes(selectedClass)) return showToast("Please select a class with registered students.", "warning");
+      if (!selectedSubjectName) return showToast("Please enter the Question Subject / Topic Group (e.g. Hindi, GK, Zoology).", "warning");
 
       busyLocks.add("executeBatchCsvImport");
       state.csvImport.isImporting = true;
@@ -2663,9 +2697,15 @@
               questionType: "Single Choice MCQ",
               className: selectedClass,
               targetExaminationName,
-              subjectName: rowItem.subject || "General",
-              chapterName: rowItem.topic || "",
-              topicName: rowItem.topic || "",
+              subjectName: selectedSubjectName,
+              subject: selectedSubjectName,
+              chapterName: rowItem.topic || defaultTopicName || "",
+              topicName: rowItem.topic || defaultTopicName || "",
+              topicGroup: selectedSubjectName,
+              isEnabled: true,
+              usedInExamId: "",
+              usedInExamTitle: "",
+              usedAt: null,
               difficulty: rowItem.difficulty || "Medium",
               options: [rowItem.optionA, rowItem.optionB, rowItem.optionC, rowItem.optionD],
               correctAnswer: rowItem.resolvedCorrectAnswer,
@@ -2806,6 +2846,11 @@
                 <label class="font-bold">Chapter</label>
                 <input id="q4-chapter" type="text" value="${escapeHtml(f.chapterName)}" oninput="captureQuestionFormInputs()" placeholder="e.g., Motion" class="w-full mt-1 px-3.5 py-2.5 rounded-xl border dark:bg-slate-900 dark:border-slate-700" />
               </div>
+              <div>
+                <label class="font-bold">Topic Name *</label>
+                <input id="q4-topic" type="text" value="${escapeHtml(f.topicName || '')}" oninput="captureQuestionFormInputs()" placeholder="e.g., Grammar, Microbiology, GK" class="w-full mt-1 px-3.5 py-2.5 rounded-xl border dark:bg-slate-900 dark:border-slate-700" />
+                <p class="mt-1 text-[10px] text-[#64748B]">Exam schedule में Subject के साथ Topic के हिसाब से भी questions filter होंगे।</p>
+              </div>
               <div class="grid grid-cols-2 gap-3">
                 <div>
                   <label class="font-bold">Language</label>
@@ -2896,6 +2941,7 @@
       if (g("q4-class")) f.className = g("q4-class").value;
       if (g("q4-subject")) f.subjectName = g("q4-subject").value;
       if (g("q4-chapter")) f.chapterName = g("q4-chapter").value;
+      if (g("q4-topic")) f.topicName = g("q4-topic").value;
       if (g("q4-lang")) f.language = g("q4-lang").value;
       if (g("q4-diff")) f.difficulty = g("q4-diff").value;
       if (g("q4-text")) f.questionText = g("q4-text").value;
@@ -2916,6 +2962,7 @@
         if (!f.title.trim()) return "Please enter Question Title.";
         if (!f.className.trim()) return "Please enter Class.";
         if (!f.subjectName.trim()) return "Please enter Subject.";
+        if (!f.topicName.trim()) return "Please enter Topic Name.";
       }
       if (stepNum === 2) {
         if (!f.questionText.trim()) return "Please enter Question Text before proceeding.";
@@ -3010,6 +3057,11 @@
             subjectName: f.subjectName.trim(),
             chapterName: f.chapterName.trim(),
             topicName: f.topicName.trim(),
+            topicGroup: f.subjectName.trim(),
+            isEnabled: true,
+            usedInExamId: "",
+            usedInExamTitle: "",
+            usedAt: null,
             questionText: f.questionText.trim(),
             questionImageUrl: f.questionImageUrl || "",
             options: cleanOptions,
@@ -3203,6 +3255,7 @@
         className: normalizeClass1To12(ex.className) || ex.className || "",
         subjectId: ex.subjectId || ex.subjectName || "",
         subjectName: ex.subjectName || ex.subjectId || "",
+        topicName: ex.topicName || "",
         chapterId: ex.chapterId || "",
         questionIds: Array.isArray(ex.questionIds) ? Array.from(new Set(ex.questionIds)) : [],
         totalMarks: Number(ex.totalMarks || 0),
@@ -3285,6 +3338,7 @@
         d.subjectId = g("eb-subject").value;
         d.subjectName = g("eb-subject").value;
       }
+      if (g("eb-topic")) d.topicName = g("eb-topic").value;
       if (g("eb-start-date")) d.startDate = g("eb-start-date").value;
       if (g("eb-start-time")) d.startTime = g("eb-start-time").value;
       if (g("eb-end-date")) d.endDate = g("eb-end-date").value;
@@ -3312,15 +3366,21 @@
       captureExamBuilderInputs();
       const selectedCls = normalizeClass1To12(state.examDraft.className);
       const qSearch = (state.examQuestionSearch || "").trim().toLowerCase();
+      const selectedSubject = String(state.examDraft.subjectName || "").trim().toLowerCase();
+      const selectedTopic = String(state.examDraft.topicName || "").trim().toLowerCase();
       const filtered = (state.collections.questions || [])
         .filter((q) => ["Approved", "Published", "Draft"].includes(q.status))
+        .filter((q) => q.isEnabled !== false || q.usedInExamId === state.editingExamId)
         .filter((q) => {
           const qCls = normalizeClass1To12(q.className);
-          if (selectedCls && qCls && qCls !== selectedCls) return false;
+          if (!selectedCls || !qCls || qCls !== selectedCls) return false;
+          if (selectedSubject && String(q.subjectName || q.subject || "").trim().toLowerCase() !== selectedSubject) return false;
+          if (selectedTopic && String(q.topicName || q.chapterName || "").trim().toLowerCase() !== selectedTopic) return false;
           if (!qSearch) return true;
           return (q.title || "").toLowerCase().includes(qSearch)
             || (q.questionText || "").toLowerCase().includes(qSearch)
             || (q.subjectName || "").toLowerCase().includes(qSearch)
+            || (q.topicName || q.chapterName || "").toLowerCase().includes(qSearch)
             || (q.targetExaminationName || "").toLowerCase().includes(qSearch);
         });
       const merged = new Set(state.examDraft.questionIds || []);
@@ -3376,15 +3436,21 @@
       const registeredClasses = getRegisteredStudentClasses();
       const qSearch = (state.examQuestionSearch || "").trim().toLowerCase();
 
+      const selectedSubject = String(d.subjectName || "").trim().toLowerCase();
+      const selectedTopic = String(d.topicName || "").trim().toLowerCase();
       const availableQs = (state.collections.questions || [])
         .filter((q) => ["Approved", "Published", "Draft"].includes(q.status))
+        .filter((q) => q.isEnabled !== false || q.usedInExamId === state.editingExamId)
         .filter((q) => {
           const qCls = normalizeClass1To12(q.className);
-          if (currentCls && qCls && qCls !== currentCls) return false;
+          if (!currentCls || !qCls || qCls !== currentCls) return false;
+          if (!selectedSubject) return false;
+          if (String(q.subjectName || q.subject || "").trim().toLowerCase() !== selectedSubject) return false;
+          if (selectedTopic && String(q.topicName || q.chapterName || "").trim().toLowerCase() !== selectedTopic) return false;
           if (!qSearch) return true;
           return (q.title || "").toLowerCase().includes(qSearch)
             || (q.questionText || "").toLowerCase().includes(qSearch)
-            || (q.subjectName || "").toLowerCase().includes(qSearch)
+            || (q.topicName || q.chapterName || "").toLowerCase().includes(qSearch)
             || (q.targetExaminationName || "").toLowerCase().includes(qSearch);
         });
 
@@ -3416,7 +3482,7 @@
           <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
             <div>
               <label class="font-bold text-[#2563EB]">1. Select Registered Class *</label>
-              <select id="eb-class" onchange="captureExamBuilderInputs(); renderCurrentRoute()" class="w-full mt-1 px-3.5 py-2.5 rounded-xl border-2 border-[#2563EB]/50 dark:bg-slate-900 dark:border-slate-700 font-bold">
+              <select id="eb-class" onchange="captureExamBuilderInputs(); state.examDraft.subjectName=''; state.examDraft.subjectId=''; state.examDraft.topicName=''; state.examDraft.questionIds=[]; renderCurrentRoute()" class="w-full mt-1 px-3.5 py-2.5 rounded-xl border-2 border-[#2563EB]/50 dark:bg-slate-900 dark:border-slate-700 font-bold">
                 <option value="">-- Choose Registered Class --</option>
                 ${registeredClasses.map((c) => `<option value="${escapeHtml(c)}" ${currentCls.toLowerCase() === c.toLowerCase() ? "selected" : ""}>${escapeHtml(c)}</option>`).join("")}
               </select>
@@ -3426,8 +3492,18 @@
               <input id="eb-title" type="text" value="${escapeHtml(d.title)}" oninput="captureExamBuilderInputs()" placeholder="e.g., Hindi Annual Exam" class="w-full mt-1 px-3.5 py-2.5 rounded-xl border dark:bg-slate-900 dark:border-slate-700" />
             </div>
             <div>
-              <label class="font-bold">Subject Name</label>
-              <input id="eb-subject" type="text" value="${escapeHtml(d.subjectName || d.subjectId)}" oninput="captureExamBuilderInputs()" placeholder="e.g., Hindi" class="w-full mt-1 px-3.5 py-2.5 rounded-xl border dark:bg-slate-900 dark:border-slate-700" />
+              <label class="font-bold">2. Select Subject / Topic Group *</label>
+              <select id="eb-subject" onchange="captureExamBuilderInputs(); state.examDraft.topicName=''; renderCurrentRoute()" class="w-full mt-1 px-3.5 py-2.5 rounded-xl border dark:bg-slate-900 dark:border-slate-700">
+                <option value="">-- Select Subject --</option>
+                ${Array.from(new Set((state.collections.questions || []).filter(q => normalizeClass1To12(q.className) === currentCls && (q.isEnabled !== false || q.usedInExamId === state.editingExamId)).map(q => String(q.subjectName || q.subject || "").trim()).filter(Boolean))).sort().map(sub => `<option value="${escapeHtml(sub)}" ${String(d.subjectName || d.subjectId).trim().toLowerCase() === sub.toLowerCase() ? "selected" : ""}>${escapeHtml(sub)}</option>`).join("")}
+              </select>
+            </div>
+            <div>
+              <label class="font-bold">3. Select Topic (Optional)</label>
+              <select id="eb-topic" onchange="captureExamBuilderInputs(); renderCurrentRoute()" class="w-full mt-1 px-3.5 py-2.5 rounded-xl border dark:bg-slate-900 dark:border-slate-700">
+                <option value="">-- All Topics in Subject --</option>
+                ${Array.from(new Set((state.collections.questions || []).filter(q => normalizeClass1To12(q.className) === currentCls && String(q.subjectName || q.subject || "").trim().toLowerCase() === String(d.subjectName || d.subjectId || "").trim().toLowerCase() && (q.isEnabled !== false || q.usedInExamId === state.editingExamId)).map(q => String(q.topicName || q.chapterName || "").trim()).filter(Boolean))).sort().map(topic => `<option value="${escapeHtml(topic)}" ${String(d.topicName || "").toLowerCase() === topic.toLowerCase() ? "selected" : ""}>${escapeHtml(topic)}</option>`).join("")}
+              </select>
             </div>
             <div>
               <label class="font-bold">Exam Status</label>
@@ -3483,7 +3559,7 @@
           <div class="space-y-3 pt-2 border-t border-[#E2E8F0] dark:border-slate-800">
             <div class="flex flex-wrap items-center justify-between gap-3">
               <div class="font-bold text-sm">
-                Class: <span class="text-[#2563EB]">${escapeHtml(currentCls || "Not Selected")}</span> • Selected: <span class="text-[#2563EB]">${d.questionIds.length}</span> / Available: <span>${availableQs.length}</span> • Total Marks: <span class="text-[#16A36A]">${d.totalMarks}</span>
+                Class: <span class="text-[#2563EB]">${escapeHtml(currentCls || "Not Selected")}</span> • Subject: <span class="text-[#2563EB]">${escapeHtml(d.subjectName || "Not Selected")}</span> • Selected: <span class="text-[#2563EB]">${d.questionIds.length}</span> / Available: <span>${availableQs.length}</span> • Total Marks: <span class="text-[#16A36A]">${d.totalMarks}</span>
               </div>
               <div class="flex flex-wrap items-center gap-2">
                 <button type="button" onclick="selectAllFilteredExamQuestions()" class="px-3 py-1.5 rounded-lg bg-[#2563EB] text-white font-bold cursor-pointer">Select All Questions (${availableQs.length})</button>
@@ -3557,7 +3633,10 @@
         return "Please select a valid Class from Class 1 to Class 12 before saving or scheduling an exam.";
       }
       if (!cleanTitle) {
-        return "Exam Title / Subject is required.";
+        return "Exam Title is required.";
+      }
+      if (!String(d.subjectName || d.subjectId || "").trim()) {
+        return "Please select a Subject / Topic Group before choosing questions.";
       }
       if (!d.durationMinutes || Number(d.durationMinutes) <= 0) {
         return "Exam Duration must be greater than 0 minutes.";
@@ -3575,6 +3654,11 @@
         if (!d.questionIds || d.questionIds.length === 0) {
           return "Please select at least 1 question before scheduling the exam.";
         }
+        const unavailable = d.questionIds.filter(qid => {
+          const q = (state.collections.questions || []).find(item => item.id === qid);
+          return !q || (q.isEnabled === false && q.usedInExamId !== state.editingExamId);
+        });
+        if (unavailable.length) return "Some selected questions are already disabled or used in another exam. Re-enable them from Question Bank first.";
       }
       return "";
     }
@@ -3613,7 +3697,8 @@
           category: d.category || "Class Examination",
           className: clsNorm,
           subjectId: (d.subjectName || d.subjectId || d.title || "General").trim(),
-          subjectName: (d.subjectName || d.subjectId || d.title || "General").trim(),
+          subjectName: (d.subjectName || d.subjectId || "").trim(),
+          topicName: (d.topicName || "").trim(),
           chapterId: d.chapterId || "",
           questionIds: uniqueQIds,
           totalQuestions: uniqueQIds.length,
@@ -3657,6 +3742,30 @@
               title: basePayload.title,
               questions: uniqueQIds.length
             });
+          }
+
+          // Lock every question used by a scheduled exam. Questions remain in Firestore;
+          // only their availability flag changes, so existing exams never lose their paper.
+          if (finalStatus === "Scheduled" && docId) {
+            const previousExam = (state.collections.exams || []).find(ex => ex.id === docId);
+            const previousIds = new Set(previousExam?.questionIds || []);
+            const selectedIds = new Set(uniqueQIds);
+            const questionStatusBatch = writeBatch(db);
+            let questionStatusChanges = 0;
+            for (const oldId of previousIds) {
+              if (!selectedIds.has(oldId)) {
+                const oldQ = (state.collections.questions || []).find(q => q.id === oldId);
+                if (oldQ?.usedInExamId === docId) {
+                  questionStatusBatch.update(doc(db, "questions", oldId), { isEnabled: true, usedInExamId: "", usedInExamTitle: "", usedAt: null, updatedAt: serverTimestamp() });
+                  questionStatusChanges++;
+                }
+              }
+            }
+            for (const qid of uniqueQIds) {
+              questionStatusBatch.update(doc(db, "questions", qid), { isEnabled: false, usedInExamId: docId, usedInExamTitle: basePayload.title, usedAt: serverTimestamp(), updatedAt: serverTimestamp() });
+              questionStatusChanges++;
+            }
+            if (questionStatusChanges) await questionStatusBatch.commit();
           }
 
           state.editingExamId = null;
