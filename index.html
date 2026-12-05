@@ -3410,7 +3410,7 @@
           const qCls = normalizeClass1To12(q.className);
           if (!selectedCls || !qCls || qCls !== selectedCls) return false;
           if (selectedSubject && String(q.subjectName || q.subject || "").trim().toLowerCase() !== selectedSubject) return false;
-          if (selectedTopic && String(q.topicName || q.chapterName || "").trim().toLowerCase() !== selectedTopic) return false;
+          if (selectedTopic && String(q.topicName || q.topic || q.chapterName || "").trim().toLowerCase() !== selectedTopic) return false;
           if (!qSearch) return true;
           return (q.title || "").toLowerCase().includes(qSearch)
             || (q.questionText || "").toLowerCase().includes(qSearch)
@@ -3473,6 +3473,40 @@
 
       const selectedSubject = String(d.subjectName || "").trim().toLowerCase();
       const selectedTopic = String(d.topicName || "").trim().toLowerCase();
+      // Build Subject/Topic menus from the actual taxonomy collections as well as
+      // legacy question metadata. Do NOT hide metadata just because its questions
+      // are currently disabled/assigned to another exam.
+      const questionRows = state.collections.questions || [];
+      const subjectRows = state.collections.subjects || [];
+      const chapterRows = state.collections.chapters || [];
+      const topicRows = state.collections.topics || [];
+      const subjectNames = new Set();
+      subjectRows.forEach((sub) => {
+        const subClass = normalizeClass1To12(sub.className || sub.class || sub.classId || "");
+        if ((!subClass || subClass === currentCls) && String(sub.name || sub.subjectName || "").trim()) {
+          subjectNames.add(String(sub.name || sub.subjectName).trim());
+        }
+      });
+      questionRows.forEach((q) => {
+        if (normalizeClass1To12(q.className || q.class || q.classId || "") !== currentCls) return;
+        const subName = String(q.subjectName || q.subject || "").trim();
+        if (subName) subjectNames.add(subName);
+      });
+      const selectedSubjectRecord = subjectRows.find(sub => String(sub.name || sub.subjectName || "").trim().toLowerCase() === selectedSubject && (!normalizeClass1To12(sub.className || sub.class || sub.classId || "") || normalizeClass1To12(sub.className || sub.class || sub.classId || "") === currentCls));
+      const topicNames = new Set();
+      topicRows.forEach((topic) => {
+        const chapter = chapterRows.find(ch => ch.id === (topic.chapterId || topic.chapter_id));
+        const topicSubjectName = String(topic.subjectName || chapter?.subjectName || "").trim().toLowerCase();
+        const topicSubjectId = String(topic.subjectId || chapter?.subjectId || "").trim();
+        const matchesSubject = !selectedSubject || topicSubjectName === selectedSubject || (selectedSubjectRecord && topicSubjectId === selectedSubjectRecord.id);
+        if (matchesSubject && String(topic.name || topic.topicName || "").trim()) topicNames.add(String(topic.name || topic.topicName).trim());
+      });
+      questionRows.forEach((q) => {
+        if (normalizeClass1To12(q.className || q.class || q.classId || "") !== currentCls) return;
+        if (String(q.subjectName || q.subject || "").trim().toLowerCase() !== selectedSubject) return;
+        const topicName = String(q.topicName || q.topic || q.chapterName || "").trim();
+        if (topicName) topicNames.add(topicName);
+      });
       const availableQs = (state.collections.questions || [])
         .filter((q) => ["Approved", "Published", "Draft"].includes(q.status))
         .filter((q) => q.isEnabled !== false || q.usedInExamId === state.editingExamId)
@@ -3530,14 +3564,14 @@
               <label class="font-bold">2. Select Subject / Topic Group *</label>
               <select id="eb-subject" onchange="captureExamBuilderInputs(); state.examDraft.topicName=''; renderCurrentRoute()" class="w-full mt-1 px-3.5 py-2.5 rounded-xl border dark:bg-slate-900 dark:border-slate-700">
                 <option value="">-- Select Subject --</option>
-                ${Array.from(new Set((state.collections.questions || []).filter(q => normalizeClass1To12(q.className) === currentCls && (q.isEnabled !== false || q.usedInExamId === state.editingExamId)).map(q => String(q.subjectName || q.subject || "").trim()).filter(Boolean))).sort().map(sub => `<option value="${escapeHtml(sub)}" ${String(d.subjectName || d.subjectId).trim().toLowerCase() === sub.toLowerCase() ? "selected" : ""}>${escapeHtml(sub)}</option>`).join("")}
+                ${Array.from(subjectNames).sort((a,b) => a.localeCompare(b)).map(sub => `<option value="${escapeHtml(sub)}" ${String(d.subjectName || d.subjectId).trim().toLowerCase() === sub.toLowerCase() ? "selected" : ""}>${escapeHtml(sub)}</option>`).join("")}
               </select>
             </div>
             <div>
               <label class="font-bold">3. Select Topic (Optional)</label>
               <select id="eb-topic" onchange="captureExamBuilderInputs(); renderCurrentRoute()" class="w-full mt-1 px-3.5 py-2.5 rounded-xl border dark:bg-slate-900 dark:border-slate-700">
                 <option value="">-- All Topics in Subject --</option>
-                ${Array.from(new Set((state.collections.questions || []).filter(q => normalizeClass1To12(q.className) === currentCls && String(q.subjectName || q.subject || "").trim().toLowerCase() === String(d.subjectName || d.subjectId || "").trim().toLowerCase() && (q.isEnabled !== false || q.usedInExamId === state.editingExamId)).map(q => String(q.topicName || q.chapterName || "").trim()).filter(Boolean))).sort().map(topic => `<option value="${escapeHtml(topic)}" ${String(d.topicName || "").toLowerCase() === topic.toLowerCase() ? "selected" : ""}>${escapeHtml(topic)}</option>`).join("")}
+                ${Array.from(topicNames).sort((a,b) => a.localeCompare(b)).map(topic => `<option value="${escapeHtml(topic)}" ${String(d.topicName || "").toLowerCase() === topic.toLowerCase() ? "selected" : ""}>${escapeHtml(topic)}</option>`).join("")}
               </select>
             </div>
             <div>
